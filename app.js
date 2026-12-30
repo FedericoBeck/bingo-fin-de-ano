@@ -541,12 +541,15 @@
       src.start(now);
     },
 
-    playTap: function (isMarking) {
+    playTap: function (isMarking, markedCount) {
       if (isMarking) {
-        this.tone(587.33, 0, 0.11, 'sine', 0.13, 880);
-        this.tone(880, 0.05, 0.16, 'triangle', 0.08);
+        var scale = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.5, 1567.98];
+        var idx = Math.max(0, Math.min(scale.length - 1, (Number(markedCount) || 1) - 1));
+        var base = scale[idx];
+        this.tone(base, 0, 0.16, 'sine', 0.12, base * 1.015);
+        this.tone(base * 1.5, 0.04, 0.24, 'triangle', 0.075);
       } else {
-        this.tone(360, 0, 0.1, 'sine', 0.09, 250);
+        this.tone(360, 0, 0.1, 'sine', 0.08, 250);
       }
     },
 
@@ -594,7 +597,129 @@
   };
 
   /* ========================================================================
-   * 3. CANVAS FX ENGINE (Línea Shimmer/Confetti & Bingo Fireworks Spectacular)
+   * 3A. AMBIENT CHAMPAGNE BUBBLES & GOLDEN BOKEH (#ambient-canvas)
+   * ======================================================================== */
+
+  var AmbientFX = {
+    canvas: null,
+    ctx: null,
+    width: 0,
+    height: 0,
+    dpr: 1,
+    bubbles: [],
+    rafId: null,
+    reduced: false,
+
+    init: function () {
+      this.canvas = document.getElementById('ambient-canvas');
+      if (!this.canvas) return;
+      this.reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      this.ctx = this.canvas.getContext('2d');
+      this.resize();
+      this.seed();
+      if (this.reduced) return;
+
+      var self = this;
+      window.addEventListener('resize', function () {
+        self.resize();
+      });
+      document.addEventListener('visibilitychange', function () {
+        if (document.hidden) self.stop();
+        else self.start();
+      });
+      this.start();
+    },
+
+    resize: function () {
+      if (!this.canvas) return;
+      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.width = window.innerWidth;
+      this.height = window.innerHeight;
+      this.canvas.width = Math.floor(this.width * this.dpr);
+      this.canvas.height = Math.floor(this.height * this.dpr);
+      if (this.ctx) {
+        this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      }
+    },
+
+    seed: function () {
+      this.bubbles = [];
+      var count = Math.min(42, Math.max(22, Math.floor((this.width || 1000) / 34)));
+      for (var i = 0; i < count; i++) {
+        var isBokeh = i % 5 === 0;
+        this.bubbles.push({
+          x: Math.random() * (this.width || 1000),
+          y: Math.random() * (this.height || 800),
+          r: isBokeh ? (10 + Math.random() * 18) : (1.2 + Math.random() * 2.8),
+          vy: isBokeh ? (0.14 + Math.random() * 0.22) : (0.35 + Math.random() * 0.65),
+          swayAmp: isBokeh ? 0.55 : 0.35,
+          swayFreq: 0.008 + Math.random() * 0.012,
+          phase: Math.random() * Math.PI * 2,
+          alpha: isBokeh ? (0.04 + Math.random() * 0.05) : (0.18 + Math.random() * 0.34),
+          isBokeh: isBokeh
+        });
+      }
+    },
+
+    start: function () {
+      if (this.reduced || this.rafId || !this.ctx) return;
+      var self = this;
+      var tick = function () {
+        self.draw();
+        self.rafId = requestAnimationFrame(tick);
+      };
+      this.rafId = requestAnimationFrame(tick);
+    },
+
+    stop: function () {
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+    },
+
+    draw: function () {
+      var ctx = this.ctx;
+      if (!ctx) return;
+      ctx.clearRect(0, 0, this.width, this.height);
+
+      for (var i = 0; i < this.bubbles.length; i++) {
+        var b = this.bubbles[i];
+        b.phase += b.swayFreq;
+        b.y -= b.vy;
+        b.x += Math.sin(b.phase) * b.swayAmp;
+
+        if (b.y < -b.r - 12) {
+          b.y = this.height + b.r + 8;
+          b.x = Math.random() * this.width;
+        }
+
+        if (b.isBokeh) {
+          var grad = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
+          grad.addColorStop(0, 'rgba(248, 222, 150, ' + b.alpha + ')');
+          grad.addColorStop(1, 'rgba(248, 222, 150, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.save();
+          ctx.globalAlpha = b.alpha * (0.72 + 0.28 * Math.sin(b.phase * 2.2));
+          ctx.strokeStyle = 'rgba(255, 240, 195, 0.9)';
+          ctx.fillStyle = 'rgba(248, 222, 150, 0.35)';
+          ctx.lineWidth = 0.7;
+          ctx.beginPath();
+          ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+  };
+
+  /* ========================================================================
+   * 3B. CANVAS FX ENGINE (Stardust, Metallic Foil & 4-Style Fireworks)
    * ======================================================================== */
 
   var FXEngine = {
@@ -607,10 +732,11 @@
     rockets: [],
     particles: [],
     confetti: [],
+    flashes: [],
     salvoTimers: [],
 
-    PALETTE_GOLD: ['#fff6d1', '#ffe082', '#f5c860', '#e3a52c', '#ffffff'],
-    PALETTE_PARTY: ['#ffe082', '#ff6b9d', '#a78bfa', '#4ade80', '#38bdf8', '#fff5cc', '#fb7185'],
+    PALETTE_GOLD: ['#fffbe8', '#f8de96', '#e6ba55', '#c8932b', '#ffffff'],
+    PALETTE_PARTY: ['#fff3c7', '#f8de96', '#e6ba55', '#e84a72', '#34d399', '#e2e8f0', '#fda4af'],
 
     init: function () {
       this.canvas = document.getElementById('fx-canvas');
@@ -640,7 +766,7 @@
       var self = this;
       var tick = function () {
         self.updateAndDraw();
-        if (self.rockets.length || self.particles.length || self.confetti.length) {
+        if (self.rockets.length || self.particles.length || self.confetti.length || self.flashes.length) {
           self.rafId = requestAnimationFrame(tick);
         } else {
           self.rafId = null;
@@ -652,23 +778,51 @@
       this.rafId = requestAnimationFrame(tick);
     },
 
+    sparkleAt: function (x, y) {
+      if (!this.canvas) this.init();
+      var cx = (typeof x === 'number' && x > 0) ? x : this.width * 0.5;
+      var cy = (typeof y === 'number' && y > 0) ? y : this.height * 0.5;
+      for (var i = 0; i < 16; i++) {
+        var angle = (Math.PI * 2 * i) / 16 + (Math.random() - 0.5) * 0.3;
+        var speed = 1.6 + Math.random() * 4.2;
+        this.particles.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 0.6,
+          size: 1.6 + Math.random() * 2.1,
+          color: this.PALETTE_GOLD[Math.floor(Math.random() * this.PALETTE_GOLD.length)],
+          life: 1,
+          decay: 0.032 + Math.random() * 0.02,
+          drag: 0.94,
+          gravity: 0.08,
+          glitter: true,
+          crackle: false,
+          trail: []
+        });
+      }
+      this.ensureLoop();
+    },
+
     spawnConfettiBurst: function (originX, originY, count, palette, angleMin, angleMax) {
       for (var i = 0; i < count; i++) {
         var angle = angleMin + Math.random() * (angleMax - angleMin);
-        var speed = 6 + Math.random() * 11;
+        var speed = 6.5 + Math.random() * 11.5;
         this.confetti.push({
           x: originX,
           y: originY,
           vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - (2 + Math.random() * 3),
-          w: 6 + Math.random() * 6,
-          h: 4 + Math.random() * 5,
+          vy: Math.sin(angle) * speed - (2.4 + Math.random() * 3.2),
+          w: 7 + Math.random() * 7,
+          h: 3.5 + Math.random() * 4.5,
           rot: Math.random() * Math.PI * 2,
-          vrot: (Math.random() - 0.5) * 0.28,
+          vrot: (Math.random() - 0.5) * 0.24,
+          tilt: Math.random() * Math.PI * 2,
+          vtilt: 0.1 + Math.random() * 0.14,
           color: palette[Math.floor(Math.random() * palette.length)],
           life: 1,
-          decay: 0.008 + Math.random() * 0.007,
-          gravity: 0.18 + Math.random() * 0.08
+          decay: 0.0068 + Math.random() * 0.006,
+          gravity: 0.17 + Math.random() * 0.075
         });
       }
       this.ensureLoop();
@@ -678,45 +832,81 @@
       var x = (targetXRatio != null ? targetXRatio : (0.14 + Math.random() * 0.72)) * this.width;
       var targetY = (0.14 + Math.random() * 0.34) * this.height;
       var color = this.PALETTE_PARTY[Math.floor(Math.random() * this.PALETTE_PARTY.length)];
+      var styles = ['chrysanthemum', 'willow', 'doubleRing', 'crackle'];
       this.rockets.push({
         x: x,
         y: this.height + 16,
         vx: (Math.random() - 0.5) * 2.2,
-        vy: -(11 + Math.random() * 4.5),
+        vy: -(11.5 + Math.random() * 4.5),
         targetY: targetY,
         color: color,
-        style: ['peony', 'willow', 'ring'][Math.floor(Math.random() * 3)],
+        style: styles[Math.floor(Math.random() * styles.length)],
         trail: []
       });
       this.ensureLoop();
     },
 
     explodeRocket: function (r) {
+      this.flashes.push({
+        x: r.x,
+        y: r.y,
+        r: 120 + Math.random() * 60,
+        color: r.style === 'willow' ? '#f8de96' : r.color,
+        life: 0.42
+      });
+
+      if (r.style === 'doubleRing') {
+        var outerCount = 46;
+        for (var o = 0; o < outerCount; o++) {
+          var oa = (o / outerCount) * Math.PI * 2;
+          var os = 5.4 + Math.random() * 0.35;
+          this.particles.push({
+            x: r.x, y: r.y,
+            vx: Math.cos(oa) * os, vy: Math.sin(oa) * os,
+            size: 2.5, color: r.color, life: 1,
+            decay: 0.015, drag: 0.968, gravity: 0.055,
+            glitter: true, crackle: false, trail: []
+          });
+        }
+        var innerCount = 26;
+        for (var inn = 0; inn < innerCount; inn++) {
+          var ia = (inn / innerCount) * Math.PI * 2;
+          var is = 2.8 + Math.random() * 0.25;
+          this.particles.push({
+            x: r.x, y: r.y,
+            vx: Math.cos(ia) * is, vy: Math.sin(ia) * is,
+            size: 2.2, color: '#fffbe8', life: 1,
+            decay: 0.018, drag: 0.965, gravity: 0.05,
+            glitter: false, crackle: false, trail: []
+          });
+        }
+        return;
+      }
+
       var isWillow = r.style === 'willow';
-      var isRing = r.style === 'ring';
-      var count = isWillow ? 64 : (isRing ? 44 : 58);
-      var palette = isWillow ? this.PALETTE_GOLD : [r.color, '#fff7d6', this.PALETTE_PARTY[Math.floor(Math.random() * this.PALETTE_PARTY.length)]];
+      var isCrackle = r.style === 'crackle';
+      var count = isWillow ? 66 : (isCrackle ? 48 : 62);
+      var palette = isWillow
+        ? this.PALETTE_GOLD
+        : [r.color, '#fffbe8', this.PALETTE_PARTY[Math.floor(Math.random() * this.PALETTE_PARTY.length)]];
 
       for (var i = 0; i < count; i++) {
-        var angle = isRing
-          ? (i / count) * Math.PI * 2
-          : Math.random() * Math.PI * 2;
-        var speed = isRing
-          ? (4.2 + Math.random() * 0.5)
-          : (1.5 + Math.random() * (isWillow ? 5.2 : 6.4));
-
+        var angle = Math.random() * Math.PI * 2;
+        var speed = 1.4 + Math.random() * (isWillow ? 5.6 : 6.8);
         this.particles.push({
           x: r.x,
           y: r.y,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
-          size: isWillow ? 2.4 : (2 + Math.random() * 2.2),
+          size: isWillow ? 2.1 : (1.9 + Math.random() * 2.2),
           color: palette[Math.floor(Math.random() * palette.length)],
           life: 1,
-          decay: isWillow ? (0.011 + Math.random() * 0.006) : (0.015 + Math.random() * 0.012),
-          drag: isWillow ? 0.96 : 0.972,
-          gravity: isWillow ? 0.095 : 0.068,
-          glitter: Math.random() < 0.35
+          decay: isWillow ? (0.0095 + Math.random() * 0.005) : (0.014 + Math.random() * 0.01),
+          drag: isWillow ? 0.958 : 0.972,
+          gravity: isWillow ? 0.102 : 0.068,
+          glitter: Math.random() < 0.4,
+          crackle: isCrackle && Math.random() < 0.35,
+          trail: []
         });
       }
     },
@@ -724,13 +914,14 @@
     playLinea: function () {
       if (!this.canvas) this.init();
       this.resize();
-      // Doble explosión de confeti champagne desde ambos costados
-      this.spawnConfettiBurst(0, this.height * 0.45, 55, this.PALETTE_GOLD, -0.95, 0.2);
-      this.spawnConfettiBurst(this.width, this.height * 0.45, 55, this.PALETTE_GOLD, Math.PI - 0.2, Math.PI + 0.95);
+      this.spawnConfettiBurst(0, this.height * 0.72, 58, this.PALETTE_GOLD, -1.25, -0.35);
+      this.spawnConfettiBurst(this.width, this.height * 0.72, 58, this.PALETTE_GOLD, Math.PI + 0.35, Math.PI + 1.25);
       var self = this;
       setTimeout(function () {
-        self.spawnConfettiBurst(self.width * 0.5, self.height * 0.28, 36, self.PALETTE_GOLD, -Math.PI, 0);
-      }, 260);
+        self.spawnConfettiBurst(self.width * 0.5, self.height * 0.22, 42, self.PALETTE_GOLD, -Math.PI, 0);
+        self.sparkleAt(self.width * 0.32, self.height * 0.36);
+        self.sparkleAt(self.width * 0.68, self.height * 0.36);
+      }, 240);
     },
 
     playBingo: function () {
@@ -738,25 +929,22 @@
       this.resize();
       var self = this;
 
-      // Limpiar salvas previas para evitar saturación
       for (var t = 0; t < this.salvoTimers.length; t++) {
         clearTimeout(this.salvoTimers[t]);
       }
       this.salvoTimers = [];
 
-      // Confeti dorado cayendo desde arriba + laterales
-      this.spawnConfettiBurst(0, this.height * 0.55, 65, this.PALETTE_PARTY, -1.1, 0.15);
-      this.spawnConfettiBurst(this.width, this.height * 0.55, 65, this.PALETTE_PARTY, Math.PI - 0.15, Math.PI + 1.1);
+      this.spawnConfettiBurst(0, this.height * 0.62, 68, this.PALETTE_PARTY, -1.18, -0.05);
+      this.spawnConfettiBurst(this.width, this.height * 0.62, 68, this.PALETTE_PARTY, Math.PI + 0.05, Math.PI + 1.18);
 
-      // Múltiples olas de fuegos artificiales estilo Fin de Año
       var waves = [
         [0, [0.22, 0.5, 0.78]],
-        [450, [0.32, 0.68]],
-        [950, [0.18, 0.5, 0.82]],
-        [1500, [0.28, 0.72]],
-        [2100, [0.2, 0.45, 0.65, 0.84]],
-        [2850, [0.35, 0.62]],
-        [3450, [0.24, 0.5, 0.76]]
+        [420, [0.34, 0.66]],
+        [920, [0.18, 0.5, 0.82]],
+        [1480, [0.28, 0.72]],
+        [2080, [0.16, 0.38, 0.62, 0.84]],
+        [2820, [0.32, 0.68]],
+        [3420, [0.22, 0.5, 0.78]]
       ];
 
       waves.forEach(function (wave) {
@@ -769,8 +957,8 @@
       });
 
       var confettiWave = setTimeout(function () {
-        self.spawnConfettiBurst(self.width * 0.5, -10, 75, self.PALETTE_GOLD, Math.PI * 0.15, Math.PI * 0.85);
-      }, 1200);
+        self.spawnConfettiBurst(self.width * 0.5, -12, 85, self.PALETTE_GOLD, Math.PI * 0.15, Math.PI * 0.85);
+      }, 1150);
       this.salvoTimers.push(confettiWave);
     },
 
@@ -779,15 +967,35 @@
       if (!ctx) return;
       ctx.clearRect(0, 0, this.width, this.height);
 
+      // Detonation sky flashes
+      for (var f = this.flashes.length - 1; f >= 0; f--) {
+        var fl = this.flashes[f];
+        fl.life -= 0.028;
+        if (fl.life <= 0) {
+          this.flashes.splice(f, 1);
+          continue;
+        }
+        var fg = ctx.createRadialGradient(fl.x, fl.y, 0, fl.x, fl.y, fl.r);
+        fg.addColorStop(0, fl.color);
+        fg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.save();
+        ctx.globalAlpha = fl.life * 0.32;
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(fl.x, fl.y, fl.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
       // Rockets
       for (var i = this.rockets.length - 1; i >= 0; i--) {
         var r = this.rockets[i];
         r.trail.push({ x: r.x, y: r.y });
-        if (r.trail.length > 10) r.trail.shift();
+        if (r.trail.length > 12) r.trail.shift();
 
         r.x += r.vx;
         r.y += r.vy;
-        r.vy += 0.14;
+        r.vy += 0.145;
 
         ctx.beginPath();
         for (var j = 0; j < r.trail.length; j++) {
@@ -795,13 +1003,13 @@
           if (j === 0) ctx.moveTo(p.x, p.y);
           else ctx.lineTo(p.x, p.y);
         }
-        ctx.strokeStyle = 'rgba(255, 232, 163, 0.75)';
+        ctx.strokeStyle = 'rgba(255, 240, 195, 0.78)';
         ctx.lineWidth = 2.4;
         ctx.stroke();
 
         ctx.beginPath();
         ctx.arc(r.x, r.y, 3.2, 0, Math.PI * 2);
-        ctx.fillStyle = '#fff9df';
+        ctx.fillStyle = '#fffbe8';
         ctx.fill();
 
         if (r.y <= r.targetY || r.vy >= -1.2) {
@@ -810,9 +1018,13 @@
         }
       }
 
-      // Explosion sparks
+      // Explosion sparks with trailing tails & crackle sub-bursts
       for (var k = this.particles.length - 1; k >= 0; k--) {
         var sp = this.particles[k];
+        if (sp.trail) {
+          sp.trail.push({ x: sp.x, y: sp.y });
+          if (sp.trail.length > 5) sp.trail.shift();
+        }
         sp.vx *= sp.drag;
         sp.vy = sp.vy * sp.drag + sp.gravity;
         sp.x += sp.vx;
@@ -820,30 +1032,54 @@
         sp.life -= sp.decay;
 
         if (sp.life <= 0) {
+          if (sp.crackle) {
+            for (var sub = 0; sub < 4; sub++) {
+              var sa = Math.random() * Math.PI * 2;
+              this.particles.push({
+                x: sp.x, y: sp.y,
+                vx: Math.cos(sa) * (1.2 + Math.random() * 1.8),
+                vy: Math.sin(sa) * (1.2 + Math.random() * 1.8),
+                size: 1.4, color: '#fffbe8', life: 0.7,
+                decay: 0.05, drag: 0.92, gravity: 0.04,
+                glitter: true, crackle: false, trail: null
+              });
+            }
+          }
           this.particles.splice(k, 1);
           continue;
         }
 
-        var alpha = sp.glitter && Math.random() < 0.3 ? sp.life * 0.35 : sp.life;
+        var alpha = sp.glitter && Math.random() < 0.28 ? sp.life * 0.3 : sp.life;
         ctx.save();
         ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        if (sp.trail && sp.trail.length > 1) {
+          ctx.beginPath();
+          for (var ti = 0; ti < sp.trail.length; ti++) {
+            if (ti === 0) ctx.moveTo(sp.trail[ti].x, sp.trail[ti].y);
+            else ctx.lineTo(sp.trail[ti].x, sp.trail[ti].y);
+          }
+          ctx.strokeStyle = sp.color;
+          ctx.lineWidth = sp.size * 0.8;
+          ctx.stroke();
+        }
         ctx.fillStyle = sp.color;
         ctx.shadowColor = sp.color;
-        ctx.shadowBlur = 8;
+        ctx.shadowBlur = 9;
         ctx.beginPath();
         ctx.arc(sp.x, sp.y, sp.size, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
 
-      // Confetti
+      // 3D-tumbling metallic foil confetti ribbons
       for (var c = this.confetti.length - 1; c >= 0; c--) {
         var cf = this.confetti[c];
         cf.x += cf.vx;
         cf.y += cf.vy;
         cf.vy += cf.gravity;
-        cf.vx *= 0.988;
+        cf.vx *= 0.986;
         cf.rot += cf.vrot;
+        cf.tilt = (cf.tilt || 0) + (cf.vtilt || 0.12);
         cf.life -= cf.decay;
 
         if (cf.life <= 0 || cf.y > this.height + 40) {
@@ -855,6 +1091,7 @@
         ctx.globalAlpha = Math.max(0, Math.min(1, cf.life));
         ctx.translate(cf.x, cf.y);
         ctx.rotate(cf.rot);
+        ctx.scale(1, Math.cos(cf.tilt));
         ctx.fillStyle = cf.color;
         ctx.fillRect(-cf.w / 2, -cf.h / 2, cf.w, cf.h);
         ctx.restore();
@@ -1488,11 +1725,12 @@
     var grid = el('player-grid');
     grid.innerHTML = '';
 
-    DATA.PLAYERS.forEach(function (player) {
+    DATA.PLAYERS.forEach(function (player, idx) {
       var cardState = loadPlayerCardState(appState.round, player.id);
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'player-btn';
+      btn.style.animationDelay = Math.min(idx * 42, 480) + 'ms';
       btn.setAttribute('role', 'listitem');
       var badge = cardState.marked && cardState.marked.length > 0
         ? '<span class="player-saved-badge">' + cardState.marked.length + '/9</span>'
@@ -1577,6 +1815,8 @@
     el('player-progress-fill').style.width = pct + '%';
     el('player-progress-label').textContent = evaluation.markedCount + ' / ' + evaluation.total;
     el('player-lines-pill').textContent = evaluation.completedRows.length + ' / ' + rows + ' líneas';
+    var almostBingo = !evaluation.hasBingo && evaluation.markedCount === evaluation.total - 1;
+    el('player-almost-pill').classList.toggle('hidden', !almostBingo);
     el('player-bingo-pill').classList.toggle('hidden', !evaluation.hasBingo);
     el('bingo-card-frame').classList.toggle('is-bingo', evaluation.hasBingo);
     renderPlayerRankPill();
@@ -1594,14 +1834,30 @@
     rowsContainer.innerHTML = '';
 
     for (var r = 0; r < rows; r++) {
+      var rowMarkedCount = 0;
+      for (var cc = 0; cc < cols; cc++) {
+        if (pState.marked.indexOf(r * cols + cc) !== -1) rowMarkedCount++;
+      }
       var isComplete = evaluation.completedRows.indexOf(r) !== -1;
+      var isAlmostRow = !isComplete && rowMarkedCount === cols - 1;
+
       var wrap = document.createElement('div');
-      wrap.className = 'bingo-row-wrap' + (isComplete ? ' row-complete' : '') + (shimmerRowIndex === r ? ' row-shimmer' : '');
+      wrap.className = 'bingo-row-wrap' +
+        (isComplete ? ' row-complete' : (isAlmostRow ? ' row-almost' : '')) +
+        (shimmerRowIndex === r ? ' row-shimmer' : '');
+
+      var pipsHtml = '';
+      for (var pi = 0; pi < cols; pi++) {
+        pipsHtml += '<span class="row-pip' + (pi < rowMarkedCount ? ' lit' : '') + '"></span>';
+      }
+
+      var rightBadge = isComplete
+        ? '<span class="row-complete-badge">✨ ¡Línea!</span>'
+        : (isAlmostRow ? '<span class="row-almost-badge">⚡ ¡A 1 de Línea!</span>' : '<span>' + rowMarkedCount + ' / ' + cols + '</span>');
 
       var meta = document.createElement('div');
       meta.className = 'row-meta';
-      meta.innerHTML = '<span>Fila ' + (r + 1) + '</span>' +
-        (isComplete ? '<span class="row-complete-badge">✨ ¡Línea!</span>' : '<span>3 en fila</span>');
+      meta.innerHTML = '<span class="row-meta-left"><span>Fila ' + (r + 1) + '</span><span class="row-pips" aria-hidden="true">' + pipsHtml + '</span></span>' + rightBadge;
       wrap.appendChild(meta);
 
       var rowDiv = document.createElement('div');
@@ -1620,8 +1876,8 @@
             '<span class="song-title">' + escapeHtml(song.title) + '</span>' +
             '<span class="song-artist">' + escapeHtml(song.artist) + '</span>' +
             '<span class="cell-stamp" aria-hidden="true">✓</span>';
-          btn.addEventListener('click', function () {
-            onToggleSongCell(cellIdx, cardSongs);
+          btn.addEventListener('click', function (ev) {
+            onToggleSongCell(cellIdx, cardSongs, ev);
           });
           rowDiv.appendChild(btn);
         })(r * cols + c);
@@ -1636,7 +1892,7 @@
     }
   }
 
-  function onToggleSongCell(cellIdx, cardSongs) {
+  function onToggleSongCell(cellIdx, cardSongs, clickEv) {
     if (!appState.player) return;
     SoundFX.ensureCtx();
 
@@ -1654,7 +1910,16 @@
     }
 
     var nextEval = evaluateBoard(pState.marked, rows, cols);
-    SoundFX.playTap(isMarking);
+    SoundFX.playTap(isMarking, nextEval.markedCount);
+
+    if (isMarking) {
+      if (clickEv && typeof clickEv.clientX === 'number') {
+        FXEngine.sparkleAt(clickEv.clientX, clickEv.clientY);
+      }
+      if (navigator.vibrate) {
+        try { navigator.vibrate(18); } catch (e) {}
+      }
+    }
 
     // Determinar si hay transición a BINGO o nueva LÍNEA horizontal (sin apilar modales)
     var triggeredType = null;
@@ -2089,6 +2354,8 @@
 
   function renderDJList() {
     var lastSong = appState.admin.lastDrawnSongId ? findSongById(appState.admin.lastDrawnSongId) : null;
+    var vinylEl = el('dj-vinyl');
+    if (vinylEl) vinylEl.classList.toggle('spinning', !!lastSong);
     if (lastSong) {
       el('drawer-song-title').textContent = lastSong.title;
       el('drawer-song-artist').textContent = lastSong.artist + (lastSong.tag ? ' · ' + lastSong.tag : '');
@@ -2483,11 +2750,39 @@
     });
   }
 
+  function startCountdownTicker() {
+    var targetYear = Number(DATA.YEAR_TO) || 2027;
+    var targetMs = new Date(targetYear, 0, 1, 0, 0, 0).getTime();
+    function pad2(n) { return n < 10 ? '0' + n : String(n); }
+    function update() {
+      var diff = targetMs - Date.now();
+      var text;
+      if (diff <= 0) {
+        text = '🥂 ¡FELIZ ' + targetYear + '! 🥂';
+      } else {
+        var totalSec = Math.floor(diff / 1000);
+        var days = Math.floor(totalSec / 86400);
+        var hrs = Math.floor((totalSec % 86400) / 3600);
+        var mins = Math.floor((totalSec % 3600) / 60);
+        var secs = totalSec % 60;
+        text = '🥂 ' + targetYear + ' en ' + (days > 0 ? days + 'd ' : '') + pad2(hrs) + 'h ' + pad2(mins) + 'm ' + pad2(secs) + 's';
+      }
+      var w = el('welcome-countdown');
+      var t = el('tv-countdown');
+      if (w) w.textContent = text;
+      if (t) t.textContent = text;
+    }
+    update();
+    setInterval(update, 1000);
+  }
+
   function bootstrap() {
     loadAdminState();
     SoundFX.loadPref();
     updateSoundButtons();
+    AmbientFX.init();
     FXEngine.init();
+    startCountdownTicker();
     bindEvents();
 
     SyncEngine.init(activeTopic, onIncomingSyncEvent, updateSyncBadges);

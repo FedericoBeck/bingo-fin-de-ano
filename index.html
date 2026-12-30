@@ -3,11 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#070812" />
+  <meta name="theme-color" content="#050507" />
   <title>Bingo Musical · Fin de Año 2026 → 2027</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <canvas id="ambient-canvas" aria-hidden="true"></canvas>
+  <div class="velvet-grain" aria-hidden="true"></div>
   <div class="ambient-stars" aria-hidden="true"></div>
   <canvas id="fx-canvas" aria-hidden="true"></canvas>
 
@@ -17,6 +19,24 @@
   <section id="view-welcome" class="view">
     <div class="shell shell-narrow">
       <header class="welcome-hero">
+        <div class="deco-starburst" aria-hidden="true">
+          <svg viewBox="0 0 180 42" width="180" height="42" fill="none">
+            <line x1="6" y1="21" x2="66" y2="21" stroke="url(#decoGold)" stroke-width="1" stroke-linecap="round" opacity="0.7" />
+            <line x1="114" y1="21" x2="174" y2="21" stroke="url(#decoGold)" stroke-width="1" stroke-linecap="round" opacity="0.7" />
+            <path d="M90 3 L94.5 16.5 L108 21 L94.5 25.5 L90 39 L85.5 25.5 L72 21 L85.5 16.5 Z" fill="url(#decoGold)" />
+            <path d="M68 21 L72 17 L76 21 L72 25 Z" fill="#f3d27a" opacity="0.8" />
+            <path d="M104 21 L108 17 L112 21 L108 25 Z" fill="#f3d27a" opacity="0.8" />
+            <defs>
+              <linearGradient id="decoGold" x1="0" y1="0" x2="180" y2="0" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#8a5d14" stop-opacity="0" />
+                <stop offset="30%" stop-color="#f3d27a" />
+                <stop offset="50%" stop-color="#fff7dc" />
+                <stop offset="70%" stop-color="#f3d27a" />
+                <stop offset="100%" stop-color="#8a5d14" stop-opacity="0" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
         <div class="year-badge">
           <span>🥂</span>
           <span id="welcome-year-label">Fin de Año · 2026 → 2027</span>
@@ -27,6 +47,7 @@
           Elegí tu nombre, recibí tu cartón único y marcá cada canción que suena.
           Cuando hacés <strong>Línea horizontal</strong> o <strong>Bingo</strong>, ¡se festeja y se le avisa al admin en vivo!
         </p>
+        <div id="welcome-countdown" class="countdown-pill" aria-live="off">🥂 Cuenta regresiva hacia 2027…</div>
         <div class="hero-rules">
           <span class="pill pill-gold">➡️ Línea = 3 en fila horizontal</span>
           <span class="pill">🎆 Bingo = las 9 canciones</span>
@@ -62,7 +83,7 @@
       </main>
 
       <footer class="welcome-footer">
-        <span>🎆 Edición v1 base · canciones de ejemplo listas para reemplazar</span>
+        <span>🥂 Gala Musical · Fin de Año 2026 → 2027</span>
         <button id="btn-open-admin" type="button" class="btn btn-ghost btn-sm footer-admin-btn">
           👑 Admin
         </button>
@@ -112,14 +133,24 @@
         </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
           <span id="player-lines-pill" class="pill">0 / 3 líneas</span>
+          <span id="player-almost-pill" class="pill pill-tension hidden">🔥 ¡A 1 del Bingo!</span>
           <span id="player-rank-pill" class="pill pill-gold hidden"></span>
           <span id="player-bingo-pill" class="pill pill-gold hidden">🎆 ¡BINGO!</span>
         </div>
       </div>
 
       <main id="bingo-card-frame" class="card-frame">
+        <span class="deco-corner tl" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none"><path d="M2 26V8C2 4.69 4.69 2 8 2H26" stroke="currentColor" stroke-width="1.5"/><path d="M7 22V10C7 8.34 8.34 7 10 7H22" stroke="currentColor" stroke-width="0.9" opacity="0.65"/><circle cx="7" cy="7" r="2" fill="currentColor"/></svg></span>
+        <span class="deco-corner tr" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none"><path d="M2 26V8C2 4.69 4.69 2 8 2H26" stroke="currentColor" stroke-width="1.5"/><path d="M7 22V10C7 8.34 8.34 7 10 7H22" stroke="currentColor" stroke-width="0.9" opacity="0.65"/><circle cx="7" cy="7" r="2" fill="currentColor"/></svg></span>
+        <span class="deco-corner bl" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none"><path d="M2 26V8C2 4.69 4.69 2 8 2H26" stroke="currentColor" stroke-width="1.5"/><path d="M7 22V10C7 8.34 8.34 7 10 7H22" stroke="currentColor" stroke-width="0.9" opacity="0.65"/><circle cx="7" cy="7" r="2" fill="currentColor"/></svg></span>
+        <span class="deco-corner br" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none"><path d="M2 26V8C2 4.69 4.69 2 8 2H26" stroke="currentColor" stroke-width="1.5"/><path d="M7 22V10C7 8.34 8.34 7 10 7H22" stroke="currentColor" stroke-width="0.9" opacity="0.65"/><circle cx="7" cy="7" r="2" fill="currentColor"/></svg></span>
+
         <div class="card-header">
-          <h1 class="card-brand">BINGO MUSICAL</h1>
+          <div class="card-brand-row">
+            <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            <h1 class="card-brand">BINGO MUSICAL</h1>
+            <span class="eq-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          </div>
           <p class="card-sub">Tocá cada canción cuando suene · Una <strong>Línea</strong> son 3 casilleros en fila horizontal</p>
         </div>
 
@@ -263,9 +294,16 @@
           </div>
 
           <div class="drawer-box">
-            <div class="stat-label">Última canción sorteada</div>
-            <div id="drawer-song-title" class="drawer-song-title">Tocá para sortear</div>
-            <div id="drawer-song-artist" class="drawer-song-artist">—</div>
+            <div class="dj-vinyl-wrap">
+              <div id="dj-vinyl" class="dj-vinyl" aria-hidden="true">
+                <div class="dj-vinyl-label"></div>
+              </div>
+              <div class="dj-drawer-meta">
+                <div class="stat-label">Última canción sorteada</div>
+                <div id="drawer-song-title" class="drawer-song-title">Tocá para sortear</div>
+                <div id="drawer-song-artist" class="drawer-song-artist">—</div>
+              </div>
+            </div>
             <div style="display: flex; justify-content: center; gap: 8px; flex-wrap: wrap;">
               <button id="btn-draw-song" type="button" class="btn btn-gold btn-sm">🎲 Sortear canción</button>
               <button id="btn-reset-songs" type="button" class="btn btn-ghost btn-sm">Reiniciar lista</button>
@@ -294,9 +332,11 @@
        BIG SCREEN / TV MODE OVERLAY
        ====================================================================== -->
   <div id="tv-overlay" class="tv-overlay hidden" role="dialog" aria-label="Modo Pantalla Grande">
+    <div class="tv-stage-frame" aria-hidden="true"></div>
     <div class="tv-header">
       <div class="tv-brand">🥂 Bingo Musical · 2026 → 2027</div>
-      <div style="display: flex; gap: 10px; align-items: center;">
+      <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
+        <span id="tv-countdown" class="pill pill-gold">🥂 2027</span>
         <button id="btn-tv-fireworks" type="button" class="btn btn-gold btn-sm">🎆 Fuegos</button>
         <button id="btn-tv-close" type="button" class="btn btn-sm">✕ Salir</button>
       </div>
@@ -340,14 +380,17 @@
        ====================================================================== -->
   <div id="celebration-modal" class="modal-backdrop celebration-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="celeb-title">
     <div id="celebration-card" class="modal celebration-modal">
-      <div id="celeb-emoji" class="celeb-emoji">✨</div>
-      <h2 id="celeb-title" class="celeb-title">¡LÍNEA!</h2>
-      <p id="celeb-sub" class="celeb-sub">¡Completaste 3 canciones en fila horizontal!</p>
-      <div id="celeb-songs" class="celeb-songs"></div>
-      <div id="celeb-status" class="celeb-status">✓ Aviso enviado al Admin</div>
-      <div class="celeb-actions">
-        <button id="btn-celeb-more-fx" type="button" class="btn btn-gold hidden">🎇 ¡Más fuegos artificiales!</button>
-        <button id="btn-celeb-close" type="button" class="btn">Seguir jugando</button>
+      <div class="celeb-rays" aria-hidden="true"></div>
+      <div class="celeb-inner">
+        <div id="celeb-emoji" class="celeb-emoji">✨</div>
+        <h2 id="celeb-title" class="celeb-title">¡LÍNEA!</h2>
+        <p id="celeb-sub" class="celeb-sub">¡Completaste 3 canciones en fila horizontal!</p>
+        <div id="celeb-songs" class="celeb-songs"></div>
+        <div id="celeb-status" class="celeb-status">✓ Aviso enviado al Admin</div>
+        <div class="celeb-actions">
+          <button id="btn-celeb-more-fx" type="button" class="btn btn-gold hidden">🎇 ¡Más fuegos artificiales!</button>
+          <button id="btn-celeb-close" type="button" class="btn">Seguir jugando</button>
+        </div>
       </div>
     </div>
   </div>
