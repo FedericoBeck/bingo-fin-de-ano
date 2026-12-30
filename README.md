@@ -22,7 +22,8 @@ Aplicación web estática (cero dependencias, lista para GitHub Pages) para juga
 ## Cómo cargar tus canciones e invitados reales
 Editá únicamente [`data.js`](data.js):
 - `PLAYERS`: reemplazá la lista de nombres y emojis de ejemplo.
-- `SONGS`: catálogo actual de 60 canciones argentinas y santafesinas (mínimo 9; recomendado 24–60).
+- `SONGS`: catálogo exacto de 40 canciones confirmadas por el organizador.
+- **Spotify Connect en Panel Admin (`?admin=1`):** tocá **`🎧 Conectar Spotify`**, creá una app gratuita en `developer.spotify.com/dashboard` con el Redirect URI que te muestra el modal y pegá tu `Client ID` para reproducir, pausar, elegir dispositivo Wi-Fi y manejar el volumen directo desde la consola (con fallback automático a Spotify Embed y "Abrir en Spotify").
 - `ADMIN_PIN` / `SYNC_TOPIC`: opcional si querés cambiarlos antes de la fiesta.
 
 ## Verificación local

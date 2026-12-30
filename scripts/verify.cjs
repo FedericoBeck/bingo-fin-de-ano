@@ -260,6 +260,24 @@ check('computeRankings y formatRank ordenan ganadores (1.º, 2.º, 3.º…), ded
   ]);
 });
 
+// 10. Exact 40-song playlist & Spotify helpers
+check('Playlist exacta de 40 canciones y helpers Spotify Connect (_spotify)', () => {
+  assert.equal(DATA.SONGS.length, 40, 'SONGS debe contener exactamente las 40 canciones confirmadas');
+  assert.ok(Engine._spotify, 'Falta BingoEngine._spotify');
+
+  const q1 = Engine._spotify.buildSearchQuery({ title: 'Mi enfermedad', artist: 'Fabiana Cantilo / Los Rodríguez' });
+  assert.equal(q1, 'Mi enfermedad Fabiana Cantilo');
+
+  const q2 = Engine._spotify.buildSearchQuery({ title: 'La pollera amarilla', artist: 'Gladys "La Bomba Tucumana"' });
+  assert.equal(q2, 'La pollera amarilla Gladys La Bomba Tucumana');
+
+  const searchUrl = Engine._spotify.buildSpotifySearchUrl({ title: 'Brindis', artist: 'Soledad' });
+  assert.equal(searchUrl, 'https://open.spotify.com/search/Brindis%20Soledad');
+
+  const b64 = Engine._spotify.base64UrlEncode(new Uint8Array([0xfb, 0xff, 0xfe]));
+  assert.equal(b64, '-__-');
+});
+
 if (!process.exitCode) {
-  console.log('\nTodas las verificaciones pasaron (' + passed + '/9).');
+  console.log('\nTodas las verificaciones pasaron (' + passed + '/10).');
 }

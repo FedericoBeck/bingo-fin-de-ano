@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#04060c" />
   <title>Bingo Musical · 2026 → 2027</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=20261230-spotify" />
 </head>
 <body>
   <canvas id="ambient-canvas" aria-hidden="true"></canvas>
@@ -159,6 +159,7 @@
           </div>
         </div>
         <div class="topbar-right">
+          <button id="btn-admin-spotify" type="button" class="btn btn-sm">🎧 Conectar Spotify</button>
           <button id="btn-admin-tv" type="button" class="btn btn-gold btn-sm">Pantalla</button>
           <button id="btn-admin-share" type="button" class="btn btn-sm">Links</button>
           <button id="btn-admin-sound" type="button" class="btn btn-icon" title="Activar/silenciar sonido" aria-label="Sonido">🔊</button>
@@ -187,7 +188,7 @@
         </div>
         <div class="stat-card">
           <div class="stat-label">Canciones</div>
-          <div id="stat-played" class="stat-value">0 / 60</div>
+          <div id="stat-played" class="stat-value">0 / 40</div>
         </div>
         <div class="stat-card">
           <div class="stat-label">Líneas</div>
@@ -252,13 +253,14 @@
               <h2 class="panel-title">Canciones</h2>
               <p class="panel-desc">Marcá las que ya sonaron.</p>
             </div>
-            <span id="dj-progress-pill" class="pill pill-gold">0 / 60</span>
+            <span id="dj-progress-pill" class="pill pill-gold">0 / 40</span>
           </div>
 
           <div class="drawer-box">
             <div class="dj-vinyl-wrap">
               <div id="dj-vinyl" class="dj-vinyl" aria-hidden="true">
                 <div class="dj-vinyl-label"></div>
+                <img id="dj-cover-img" class="dj-cover-img hidden" alt="" />
               </div>
               <div class="dj-drawer-meta">
                 <div class="stat-label">Última sorteada</div>
@@ -269,6 +271,25 @@
             <div class="drawer-actions">
               <button id="btn-draw-song" type="button" class="btn btn-gold btn-sm">Sortear canción</button>
               <button id="btn-reset-songs" type="button" class="btn btn-ghost btn-sm">Reiniciar</button>
+            </div>
+
+            <div class="spotify-controls">
+              <div class="spotify-device-row">
+                <select id="spotify-device-select" class="input spotify-select hidden" aria-label="Dispositivo Spotify"></select>
+                <button id="btn-spotify-refresh-devices" type="button" class="btn btn-icon btn-sm hidden" title="Actualizar dispositivos" aria-label="Actualizar dispositivos">↻</button>
+              </div>
+              <div class="spotify-transport">
+                <button id="btn-spotify-toggle" type="button" class="btn btn-sm hidden">▶ Play / Pausa</button>
+                <a id="btn-spotify-open" class="btn btn-mint btn-sm hidden" target="_blank" rel="noopener">Abrir en Spotify ↗</a>
+                <div id="spotify-volume-wrap" class="spotify-volume-wrap hidden">
+                  <span aria-hidden="true">🔊</span>
+                  <input id="spotify-volume" type="range" min="0" max="100" value="80" aria-label="Volumen Spotify" />
+                </div>
+              </div>
+              <div id="spotify-status-note" class="spotify-status-note">
+                Conectá tu cuenta de Spotify para reproducir automáticamente en tu Wi-Fi, o usá "Abrir en Spotify".
+              </div>
+              <div id="spotify-embed-wrap" class="spotify-embed-wrap hidden"></div>
             </div>
           </div>
 
@@ -410,9 +431,51 @@
     </div>
   </div>
 
+  <!-- ======================================================================
+       MODAL: SPOTIFY CONNECT SETUP (OAUTH 2.0 PKCE)
+       ====================================================================== -->
+  <div id="spotify-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="spotify-modal-title">
+    <div class="modal modal-wide">
+      <button id="btn-spotify-close" type="button" class="btn btn-icon btn-sm modal-close" aria-label="Cerrar">✕</button>
+      <div class="spotify-modal-head">
+        <h2 id="spotify-modal-title" class="panel-title">🎧 Spotify Connect</h2>
+        <span id="spotify-conn-badge" class="pill">Desconectado</span>
+      </div>
+      <p class="panel-desc modal-desc">
+        Conectá tu cuenta de Spotify para controlar la reproducción, el parlante o TV por Wi-Fi y el volumen directo desde este panel (OAuth PKCE seguro, sin servidor).
+      </p>
+
+      <ol class="spotify-steps">
+        <li>Entrá a <strong>developer.spotify.com/dashboard</strong> y creá una app (gratis).</li>
+        <li>En <strong>Redirect URIs</strong> pegá exactamente este link:</li>
+      </ol>
+
+      <div class="link-box">
+        <div class="link-label">Redirect URI para Spotify</div>
+        <div class="link-row">
+          <input id="spotify-redirect-url" class="link-url" type="text" readonly />
+          <button id="btn-copy-spotify-redirect" type="button" class="btn btn-sm">Copiar</button>
+        </div>
+      </div>
+
+      <p class="spotify-tip">
+        3. Activá <strong>Web API</strong>, guardá, copiá el <strong>Client ID</strong> y pegalo acá abajo (se guarda en este navegador). Si usás cuenta Free o no hay dispositivo activo, se muestra el reproductor embebido oficial de Spotify.
+      </p>
+
+      <form id="spotify-form" class="pin-form">
+        <input id="spotify-client-id-input" class="input" type="text" placeholder="Pegá tu Spotify Client ID" autocomplete="off" />
+        <div class="modal-footer-actions">
+          <button id="btn-spotify-disconnect" type="button" class="btn btn-danger btn-sm hidden">Desconectar</button>
+          <button id="btn-spotify-connect" type="submit" class="btn btn-gold btn-sm">Conectar con Spotify</button>
+          <button id="btn-spotify-done" type="button" class="btn btn-sm">Cerrar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="data.js"></script>
-  <script src="app.js"></script>
+  <script src="data.js?v=20261230-spotify"></script>
+  <script src="app.js?v=20261230-spotify"></script>
 </body>
 </html>

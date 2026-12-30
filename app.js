@@ -430,6 +430,46 @@
     };
   }
 
+  /* ========================================================================
+   * 1C. SPOTIFY HELPERS (pure, unit-testable in Node)
+   * ======================================================================== */
+
+  function buildSearchQuery(song) {
+    if (!song) return '';
+    var title = String(song.title || '').replace(/["“”]/g, '').trim();
+    var artistRaw = String(song.artist || '');
+    // Keep primary artist before "/" and remove nickname quotes for tighter matches
+    var artist = artistRaw.split('/')[0].replace(/["“”]/g, '').trim();
+    return (title + (artist ? ' ' + artist : '')).replace(/\s+/g, ' ').trim();
+  }
+
+  function buildSpotifySearchUrl(song) {
+    return 'https://open.spotify.com/search/' + encodeURIComponent(buildSearchQuery(song));
+  }
+
+  function base64UrlEncode(bytes) {
+    var arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+    var bin = '';
+    for (var i = 0; i < arr.length; i++) {
+      bin += String.fromCharCode(arr[i]);
+    }
+    var b64;
+    if (typeof btoa === 'function') {
+      b64 = btoa(bin);
+    } else if (typeof Buffer !== 'undefined') {
+      b64 = Buffer.from(arr).toString('base64');
+    } else {
+      throw new Error('No base64 encoder available');
+    }
+    return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  var SpotifyHelpers = {
+    buildSearchQuery: buildSearchQuery,
+    buildSpotifySearchUrl: buildSpotifySearchUrl,
+    base64UrlEncode: base64UrlEncode
+  };
+
   var BingoEngine = {
     generateCard: generateCard,
     evaluateBoard: evaluateBoard,
@@ -439,7 +479,8 @@
     createMulberry32: createMulberry32,
     slugify: slugify,
     sanitizeTopic: sanitizeTopic,
-    _mqtt: MqttCodec
+    _mqtt: MqttCodec,
+    _spotify: SpotifyHelpers
   };
 
   if (typeof module !== 'undefined' && module.exports) {
@@ -2364,6 +2405,489 @@
     });
   }
 
+  /* ========================================================================
+   * 9B. SPOTIFY CONNECT DJ CONTROLLER (OAuth 2.0 PKCE + Web API + Embed fallback)
+   * ======================================================================== */
+
+  var SPOTIFY_AUTH_KEY = STORAGE_PREFIX + 'spotify_auth';
+  var SPOTIFY_PKCE_KEY = STORAGE_PREFIX + 'spotify_pkce';
+  var SPOTIFY_CACHE_KEY = STORAGE_PREFIX + 'spotify_tracks_v1';
+  var SPOTIFY_SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing';
+
+  var SpotifyController = {
+    auth: null, // { accessToken, refreshToken, expiresAt, clientId }
+    trackCache: {}, // songId -> { id, uri, name, artist, image, url }
+    devices: [],
+    selectedDeviceId: '',
+    isPlaying: false,
+    currentTrackId: '',
+    volTimer: null,
+
+    init: function () {
+      this.auth = getJsonStorage(SPOTIFY_AUTH_KEY, null);
+      this.trackCache = getJsonStorage(SPOTIFY_CACHE_KEY, {}) || {};
+      this.syncUI();
+      if (this.isConnected()) {
+        this.refreshDevices(true);
+      }
+    },
+
+    getRedirectUri: function () {
+      return getBaseUrl();
+    },
+
+    getStoredClientId: function () {
+      if (this.auth && this.auth.clientId) return this.auth.clientId;
+      var saved = getJsonStorage(SPOTIFY_PKCE_KEY, null);
+      if (saved && saved.clientId) return saved.clientId;
+      try {
+        var cid = localStorage.getItem(STORAGE_PREFIX + 'spotify_client_id');
+        if (cid) return cid;
+      } catch (e) {}
+      return (DATA && DATA.SPOTIFY_CLIENT_ID) ? String(DATA.SPOTIFY_CLIENT_ID).trim() : '';
+    },
+
+    isConnected: function () {
+      return !!(this.auth && this.auth.accessToken && this.auth.clientId);
+    },
+
+    setStatusNote: function (msg) {
+      var note = el('spotify-status-note');
+      if (note) note.textContent = msg;
+    },
+
+    renderEmbed: function (trackId) {
+      var wrap = el('spotify-embed-wrap');
+      if (!wrap) return;
+      if (!trackId) {
+        wrap.innerHTML = '';
+        wrap.classList.add('hidden');
+        return;
+      }
+      if (this.currentTrackId === trackId && !wrap.classList.contains('hidden')) {
+        return;
+      }
+      this.currentTrackId = trackId;
+      wrap.innerHTML = '<iframe src="https://open.spotify.com/embed/track/' + encodeURIComponent(trackId) + '?theme=0" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy" title="Spotify Player"></iframe>';
+      wrap.classList.remove('hidden');
+    },
+
+    hideEmbed: function () {
+      var wrap = el('spotify-embed-wrap');
+      if (wrap) {
+        wrap.innerHTML = '';
+        wrap.classList.add('hidden');
+      }
+      this.currentTrackId = '';
+    },
+
+    updateCoverForSong: function (song) {
+      var img = el('dj-cover-img');
+      if (!img) return;
+      var cached = song ? this.trackCache[song.id] : null;
+      if (cached && cached.image) {
+        img.src = cached.image;
+        img.alt = cached.name || song.title;
+        img.classList.remove('hidden');
+      } else {
+        img.classList.add('hidden');
+      }
+    },
+
+    syncUI: function () {
+      var connected = this.isConnected();
+      var topBtn = el('btn-admin-spotify');
+      if (topBtn) {
+        topBtn.textContent = connected ? '🎧 Spotify OK' : '🎧 Conectar Spotify';
+        topBtn.classList.toggle('btn-spotify-connected', connected);
+      }
+
+      var badge = el('spotify-conn-badge');
+      if (badge) {
+        badge.textContent = connected ? 'Conectado' : 'Desconectado';
+        badge.className = connected ? 'pill pill-online' : 'pill';
+      }
+
+      var disconnectBtn = el('btn-spotify-disconnect');
+      if (disconnectBtn) disconnectBtn.classList.toggle('hidden', !connected);
+
+      var devSel = el('spotify-device-select');
+      var refBtn = el('btn-spotify-refresh-devices');
+      var togBtn = el('btn-spotify-toggle');
+      var volWrap = el('spotify-volume-wrap');
+      if (devSel) devSel.classList.toggle('hidden', !connected);
+      if (refBtn) refBtn.classList.toggle('hidden', !connected);
+      if (togBtn) {
+        togBtn.classList.toggle('hidden', !connected);
+        togBtn.textContent = this.isPlaying ? '⏸ Pausar' : '▶ Play / Pausa';
+      }
+      if (volWrap) volWrap.classList.toggle('hidden', !connected);
+
+      var lastSong = appState.admin.lastDrawnSongId ? findSongById(appState.admin.lastDrawnSongId) : null;
+      var openLink = el('btn-spotify-open');
+      if (openLink) {
+        if (lastSong) {
+          var cached = this.trackCache[lastSong.id];
+          openLink.href = (cached && cached.url) ? cached.url : buildSpotifySearchUrl(lastSong);
+          openLink.classList.remove('hidden');
+        } else {
+          openLink.classList.add('hidden');
+        }
+      }
+      this.updateCoverForSong(lastSong);
+    },
+
+    openModal: function () {
+      var redir = el('spotify-redirect-url');
+      if (redir) redir.value = this.getRedirectUri();
+      var inp = el('spotify-client-id-input');
+      if (inp) inp.value = this.getStoredClientId();
+      this.syncUI();
+      el('spotify-modal').classList.remove('hidden');
+    },
+
+    generateVerifier: function () {
+      var bytes = new Uint8Array(64);
+      window.crypto.getRandomValues(bytes);
+      return base64UrlEncode(bytes).slice(0, 96);
+    },
+
+    startLogin: function (rawClientId) {
+      var clientId = String(rawClientId || '').trim();
+      if (!clientId) {
+        showToast('Pegá tu Spotify Client ID');
+        return;
+      }
+      if (!window.crypto || !window.crypto.subtle) {
+        showToast('Tu navegador no soporta OAuth PKCE (usá HTTPS)');
+        return;
+      }
+      try {
+        localStorage.setItem(STORAGE_PREFIX + 'spotify_client_id', clientId);
+      } catch (e) {}
+
+      var verifier = this.generateVerifier();
+      var redirectUri = this.getRedirectUri();
+      var enc = new TextEncoder().encode(verifier);
+
+      return window.crypto.subtle.digest('SHA-256', enc).then(function (digest) {
+        var challenge = base64UrlEncode(new Uint8Array(digest));
+        setJsonStorage(SPOTIFY_PKCE_KEY, {
+          verifier: verifier,
+          clientId: clientId,
+          redirectUri: redirectUri
+        });
+        var authParams = new URLSearchParams({
+          client_id: clientId,
+          response_type: 'code',
+          redirect_uri: redirectUri,
+          scope: SPOTIFY_SCOPES,
+          code_challenge_method: 'S256',
+          code_challenge: challenge,
+          state: 'spotify_admin'
+        });
+        window.location.href = 'https://accounts.spotify.com/authorize?' + authParams.toString();
+      });
+    },
+
+    handleCallbackIfPresent: function () {
+      var code = params.get('code');
+      var state = params.get('state');
+      var spError = params.get('error');
+      if (state !== 'spotify_admin') return Promise.resolve(false);
+
+      if (spError || !code) {
+        try { window.history.replaceState({}, '', this.getRedirectUri() + '?admin=1'); } catch (e) {}
+        showToast('Conexión con Spotify cancelada');
+        return Promise.resolve(true);
+      }
+
+      var pkce = getJsonStorage(SPOTIFY_PKCE_KEY, null);
+      if (!pkce || !pkce.verifier || !pkce.clientId) {
+        try { window.history.replaceState({}, '', this.getRedirectUri() + '?admin=1'); } catch (e) {}
+        showToast('Falta el verificador PKCE; reintentá conectar Spotify');
+        return Promise.resolve(true);
+      }
+
+      var self = this;
+      var body = new URLSearchParams({
+        client_id: pkce.clientId,
+        grant_type: 'authorization_code',
+        code: code,
+        redirect_uri: pkce.redirectUri || this.getRedirectUri(),
+        code_verifier: pkce.verifier
+      });
+
+      return fetch('https://accounts.spotify.com/api/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      })
+        .then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.json();
+        })
+        .then(function (tok) {
+          self.auth = {
+            accessToken: tok.access_token,
+            refreshToken: tok.refresh_token || '',
+            expiresAt: Date.now() + ((Number(tok.expires_in) || 3600) * 1000),
+            clientId: pkce.clientId
+          };
+          setJsonStorage(SPOTIFY_AUTH_KEY, self.auth);
+          try { localStorage.removeItem(SPOTIFY_PKCE_KEY); } catch (e) {}
+          try { window.history.replaceState({}, '', self.getRedirectUri() + '?admin=1'); } catch (e) {}
+          showToast('🎧 Spotify conectado correctamente');
+          return true;
+        })
+        .catch(function () {
+          try { window.history.replaceState({}, '', self.getRedirectUri() + '?admin=1'); } catch (e) {}
+          showToast('No se pudo conectar Spotify. Revisá el Client ID y Redirect URI.');
+          return true;
+        });
+    },
+
+    ensureValidToken: function () {
+      if (!this.isConnected()) return Promise.resolve(null);
+      if (Date.now() < (Number(this.auth.expiresAt) || 0) - 60000) {
+        return Promise.resolve(this.auth.accessToken);
+      }
+      if (!this.auth.refreshToken) {
+        return Promise.resolve(this.auth.accessToken);
+      }
+      var self = this;
+      var body = new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: this.auth.refreshToken,
+        client_id: this.auth.clientId
+      });
+      return fetch('https://accounts.spotify.com/api/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString()
+      })
+        .then(function (res) {
+          if (!res.ok) throw new Error('refresh_failed');
+          return res.json();
+        })
+        .then(function (tok) {
+          self.auth.accessToken = tok.access_token;
+          if (tok.refresh_token) self.auth.refreshToken = tok.refresh_token;
+          self.auth.expiresAt = Date.now() + ((Number(tok.expires_in) || 3600) * 1000);
+          setJsonStorage(SPOTIFY_AUTH_KEY, self.auth);
+          return self.auth.accessToken;
+        })
+        .catch(function () {
+          return null;
+        });
+    },
+
+    apiFetch: function (path, options) {
+      return this.ensureValidToken().then(function (token) {
+        if (!token) throw new Error('not_connected');
+        var opts = Object.assign({}, options || {});
+        opts.headers = Object.assign({}, opts.headers || {}, {
+          Authorization: 'Bearer ' + token
+        });
+        return fetch('https://api.spotify.com/v1' + path, opts);
+      });
+    },
+
+    disconnect: function () {
+      this.auth = null;
+      this.devices = [];
+      this.selectedDeviceId = '';
+      this.isPlaying = false;
+      try { localStorage.removeItem(SPOTIFY_AUTH_KEY); } catch (e) {}
+      this.hideEmbed();
+      this.syncUI();
+      this.setStatusNote('Spotify desconectado. Podés volver a conectarlo o usar "Abrir en Spotify".');
+      showToast('Spotify desconectado');
+    },
+
+    refreshDevices: function (silent) {
+      if (!this.isConnected()) return Promise.resolve([]);
+      var self = this;
+      return this.apiFetch('/me/player/devices')
+        .then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.json();
+        })
+        .then(function (data) {
+          self.devices = Array.isArray(data.devices) ? data.devices : [];
+          var sel = el('spotify-device-select');
+          if (sel) {
+            sel.innerHTML = '';
+            if (!self.devices.length) {
+              var emptyOpt = document.createElement('option');
+              emptyOpt.value = '';
+              emptyOpt.textContent = 'Sin dispositivo activo — abrí Spotify';
+              sel.appendChild(emptyOpt);
+              self.selectedDeviceId = '';
+              self.setStatusNote('Abrí Spotify en tu compu, celu o TV en el mismo Wi-Fi y tocá ↻.');
+            } else {
+              var chosen = self.devices.find(function (d) { return d.id === self.selectedDeviceId; }) ||
+                           self.devices.find(function (d) { return d.is_active; }) ||
+                           self.devices[0];
+              self.selectedDeviceId = chosen ? chosen.id : '';
+              self.devices.forEach(function (d) {
+                var opt = document.createElement('option');
+                opt.value = d.id || '';
+                opt.textContent = (d.is_active ? '● ' : '') + d.name + (d.type ? ' (' + d.type + ')' : '');
+                if (d.id === self.selectedDeviceId) opt.selected = true;
+                sel.appendChild(opt);
+              });
+              if (!silent) showToast('Dispositivos actualizados (' + self.devices.length + ')');
+              if (chosen) self.setStatusNote('Dispositivo listo: ' + chosen.name);
+            }
+          }
+          return self.devices;
+        })
+        .catch(function () {
+          if (!silent) showToast('No se pudieron leer los dispositivos de Spotify');
+          return [];
+        });
+    },
+
+    resolveTrack: function (song) {
+      if (!song) return Promise.resolve(null);
+      if (song.spotifyId) {
+        return Promise.resolve({
+          id: song.spotifyId,
+          uri: 'spotify:track:' + song.spotifyId,
+          name: song.title,
+          artist: song.artist,
+          image: '',
+          url: 'https://open.spotify.com/track/' + song.spotifyId
+        });
+      }
+      if (this.trackCache[song.id]) {
+        return Promise.resolve(this.trackCache[song.id]);
+      }
+      if (!this.isConnected()) {
+        return Promise.resolve(null);
+      }
+      var self = this;
+      var q = buildSearchQuery(song);
+      return this.apiFetch('/search?q=' + encodeURIComponent(q) + '&type=track&market=AR&limit=3')
+        .then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.json();
+        })
+        .then(function (data) {
+          var item = data && data.tracks && data.tracks.items && data.tracks.items[0];
+          if (!item) return null;
+          var track = {
+            id: item.id,
+            uri: item.uri,
+            name: item.name,
+            artist: (item.artists || []).map(function (a) { return a.name; }).join(', '),
+            image: (item.album && item.album.images && item.album.images[1] && item.album.images[1].url) ||
+                   (item.album && item.album.images && item.album.images[0] && item.album.images[0].url) || '',
+            url: (item.external_urls && item.external_urls.spotify) || ('https://open.spotify.com/track/' + item.id)
+          };
+          self.trackCache[song.id] = track;
+          setJsonStorage(SPOTIFY_CACHE_KEY, self.trackCache);
+          return track;
+        })
+        .catch(function () {
+          return null;
+        });
+    },
+
+    playSong: function (song) {
+      if (!song) return Promise.resolve();
+      var openLink = el('btn-spotify-open');
+      if (openLink) {
+        var cached0 = this.trackCache[song.id];
+        openLink.href = (cached0 && cached0.url) ? cached0.url : buildSpotifySearchUrl(song);
+        openLink.classList.remove('hidden');
+      }
+
+      if (!this.isConnected()) {
+        this.hideEmbed();
+        this.setStatusNote('Tocá "Abrir en Spotify" o conectá tu cuenta desde "Conectar Spotify".');
+        return Promise.resolve();
+      }
+
+      var self = this;
+      this.setStatusNote('Buscando "' + song.title + '" en Spotify…');
+
+      return this.resolveTrack(song).then(function (track) {
+        if (!track) {
+          self.setStatusNote('No se encontró exacto en la API — usá "Abrir en Spotify".');
+          return;
+        }
+        self.updateCoverForSong(song);
+        if (openLink) openLink.href = track.url;
+
+        var qs = self.selectedDeviceId ? ('?device_id=' + encodeURIComponent(self.selectedDeviceId)) : '';
+        return self.apiFetch('/me/player/play' + qs, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ uris: [track.uri] })
+        }).then(function (res) {
+          if (res.status === 204 || res.status === 200) {
+            self.isPlaying = true;
+            self.hideEmbed();
+            self.syncUI();
+            self.setStatusNote('▶ Sonando en Spotify: ' + track.name);
+            showToast('🎧 Reproduciendo: ' + song.title);
+          } else if (res.status === 404) {
+            self.isPlaying = false;
+            self.syncUI();
+            self.setStatusNote('No hay dispositivo activo. Abrí Spotify en tu compu/TV/celu o dale Play acá abajo:');
+            self.renderEmbed(track.id);
+          } else if (res.status === 403) {
+            self.isPlaying = false;
+            self.syncUI();
+            self.setStatusNote('Control directo requiere Spotify Premium. Usá el reproductor embebido acá abajo:');
+            self.renderEmbed(track.id);
+          } else {
+            self.setStatusNote('No se pudo iniciar (HTTP ' + res.status + '). Probá con el reproductor embebido:');
+            self.renderEmbed(track.id);
+          }
+        });
+      }).catch(function () {
+        self.setStatusNote('Error al conectar con Spotify. Probá "Abrir en Spotify".');
+      });
+    },
+
+    togglePlayPause: function () {
+      if (!this.isConnected()) return;
+      var self = this;
+      this.apiFetch('/me/player').then(function (res) {
+        if (res.status === 204) {
+          var lastSong = appState.admin.lastDrawnSongId ? findSongById(appState.admin.lastDrawnSongId) : null;
+          if (lastSong) self.playSong(lastSong);
+          return;
+        }
+        return res.json().then(function (state) {
+          var playing = !!(state && state.is_playing);
+          var qs = self.selectedDeviceId ? ('?device_id=' + encodeURIComponent(self.selectedDeviceId)) : '';
+          return self.apiFetch('/me/player/' + (playing ? 'pause' : 'play') + qs, { method: 'PUT' }).then(function () {
+            self.isPlaying = !playing;
+            self.syncUI();
+            self.setStatusNote(self.isPlaying ? '▶ Reproduciendo' : '⏸ En pausa');
+          });
+        });
+      }).catch(function () {
+        showToast('Abrí Spotify en un dispositivo activo');
+      });
+    },
+
+    setVolume: function (percent) {
+      if (!this.isConnected()) return;
+      var vol = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+      var self = this;
+      if (this.volTimer) clearTimeout(this.volTimer);
+      this.volTimer = setTimeout(function () {
+        var qs = '?volume_percent=' + vol + (self.selectedDeviceId ? '&device_id=' + encodeURIComponent(self.selectedDeviceId) : '');
+        self.apiFetch('/me/player/volume' + qs, { method: 'PUT' }).catch(function () {});
+      }, 180);
+    }
+  };
+
   function renderDJList() {
     var lastSong = appState.admin.lastDrawnSongId ? findSongById(appState.admin.lastDrawnSongId) : null;
     var vinylEl = el('dj-vinyl');
@@ -2372,9 +2896,10 @@
       el('drawer-song-title').textContent = lastSong.title;
       el('drawer-song-artist').textContent = lastSong.artist + (lastSong.tag ? ' · ' + lastSong.tag : '');
     } else {
-      el('drawer-song-title').textContent = 'Tocá para sortear';
+      el('drawer-song-title').textContent = 'Lista para sortear';
       el('drawer-song-artist').textContent = '—';
     }
+    SpotifyController.syncUI();
 
     var query = (el('dj-search-input').value || '').toLowerCase().trim();
     var list = el('dj-song-list');
@@ -2394,7 +2919,23 @@
           '<div class="dj-item-title">' + escapeHtml(song.title) + '</div>' +
           '<div class="dj-item-artist">' + escapeHtml(song.artist) + (song.tag ? ' · ' + escapeHtml(song.tag) : '') + '</div>' +
         '</div>' +
-        '<span class="dj-check">' + (isPlayed ? '✓' : '') + '</span>';
+        '<div class="dj-item-actions">' +
+          '<span class="dj-play-btn" role="button" tabindex="0" title="Reproducir en Spotify" aria-label="Reproducir ' + escapeHtml(song.title) + '">▶</span>' +
+          '<span class="dj-check">' + (isPlayed ? '✓' : '') + '</span>' +
+        '</div>';
+
+      var playBtn = btn.querySelector('.dj-play-btn');
+      playBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        if (appState.admin.playedSongIds.indexOf(song.id) === -1) {
+          appState.admin.playedSongIds.push(song.id);
+        }
+        appState.admin.lastDrawnSongId = song.id;
+        saveAdminState();
+        renderAdmin();
+        SpotifyController.playSong(song);
+      });
+
       btn.addEventListener('click', function () {
         var idx = appState.admin.playedSongIds.indexOf(song.id);
         if (idx === -1) {
@@ -2427,6 +2968,7 @@
     saveAdminState();
     renderAdmin();
     showToast('🎶 Sorteada: ' + pick.title);
+    SpotifyController.playSong(pick);
   }
 
   function renderAdminPlayers() {
@@ -2761,8 +3303,41 @@
       copyInputValue('share-admin-url');
     });
 
+    // Spotify Connect controls & modal
+    el('btn-admin-spotify').addEventListener('click', function () {
+      SpotifyController.openModal();
+    });
+    el('btn-spotify-close').addEventListener('click', function () {
+      el('spotify-modal').classList.add('hidden');
+    });
+    el('btn-spotify-done').addEventListener('click', function () {
+      el('spotify-modal').classList.add('hidden');
+    });
+    el('btn-copy-spotify-redirect').addEventListener('click', function () {
+      copyInputValue('spotify-redirect-url');
+    });
+    el('spotify-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      SpotifyController.startLogin(el('spotify-client-id-input').value);
+    });
+    el('btn-spotify-disconnect').addEventListener('click', function () {
+      SpotifyController.disconnect();
+    });
+    el('btn-spotify-refresh-devices').addEventListener('click', function () {
+      SpotifyController.refreshDevices(false);
+    });
+    el('btn-spotify-toggle').addEventListener('click', function () {
+      SpotifyController.togglePlayPause();
+    });
+    el('spotify-device-select').addEventListener('change', function (ev) {
+      SpotifyController.selectedDeviceId = ev.target.value || '';
+    });
+    el('spotify-volume').addEventListener('input', function (ev) {
+      SpotifyController.setVolume(ev.target.value);
+    });
+
     // Cerrar modales al tocar el fondo oscuro
-    ['pin-modal', 'celebration-modal', 'inspector-modal', 'share-modal'].forEach(function (modalId) {
+    ['pin-modal', 'celebration-modal', 'inspector-modal', 'share-modal', 'spotify-modal'].forEach(function (modalId) {
       var backdrop = el(modalId);
       if (!backdrop) return;
       backdrop.addEventListener('click', function (ev) {
@@ -2775,7 +3350,7 @@
     // Tecla Escape para cerrar cualquier modal o el Modo Pantalla
     document.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Escape') return;
-      var modalIds = ['celebration-modal', 'pin-modal', 'inspector-modal', 'share-modal'];
+      var modalIds = ['celebration-modal', 'pin-modal', 'inspector-modal', 'share-modal', 'spotify-modal'];
       for (var i = 0; i < modalIds.length; i++) {
         var m = el(modalIds[i]);
         if (m && !m.classList.contains('hidden')) {
@@ -2841,32 +3416,35 @@
 
     SyncEngine.init(activeTopic, onIncomingSyncEvent, updateSyncBadges);
 
-    // Rutas directas por query param (?admin=1 o ?u=nombre)
-    if (params.get('admin') === '1') {
-      appState.isAdminUnlocked = true;
-      setView('admin');
-      return;
-    }
+    SpotifyController.handleCallbackIfPresent().then(function (handledSpotify) {
+      SpotifyController.init();
 
-    var userParam = params.get('u');
-    if (userParam) {
-      var targetId = slugify(userParam);
-      var found = null;
-      for (var i = 0; i < DATA.PLAYERS.length; i++) {
-        if (slugify(DATA.PLAYERS[i].id) === targetId || slugify(DATA.PLAYERS[i].name) === targetId) {
-          found = DATA.PLAYERS[i];
-          break;
-        }
-      }
-      if (found) {
-        selectPlayer(found);
+      if (handledSpotify || params.get('admin') === '1') {
+        appState.isAdminUnlocked = true;
+        setView('admin');
         return;
       }
-      selectPlayer({ id: targetId, name: userParam, emoji: '🎤' });
-      return;
-    }
 
-    setView('welcome');
+      var userParam = params.get('u');
+      if (userParam) {
+        var targetId = slugify(userParam);
+        var found = null;
+        for (var i = 0; i < DATA.PLAYERS.length; i++) {
+          if (slugify(DATA.PLAYERS[i].id) === targetId || slugify(DATA.PLAYERS[i].name) === targetId) {
+            found = DATA.PLAYERS[i];
+            break;
+          }
+        }
+        if (found) {
+          selectPlayer(found);
+          return;
+        }
+        selectPlayer({ id: targetId, name: userParam, emoji: '🎤' });
+        return;
+      }
+
+      setView('welcome');
+    });
   }
 
   if (document.readyState === 'loading') {

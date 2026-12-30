@@ -41,6 +41,10 @@
       'wss://broker.emqx.io:8084/mqtt'
     ],
 
+    // Client ID opcional de Spotify Developer App (OAuth 2.0 PKCE).
+    // También podés pegarlo y guardarlo directo desde el botón "Conectar Spotify" en el Panel Admin.
+    SPOTIFY_CLIENT_ID: '',
+
     // URL base opcional de GitHub Pages (se detecta automático en el navegador)
     PUBLIC_URL: 'https://federicobeck.github.io/bingo-fin-de-ano/',
 
@@ -67,7 +71,7 @@
     ],
 
     // ========================================================================
-    // CANCIONES (60 clásicos argentinos, santafesinos y del Litoral)
+    // CANCIONES (40 canciones confirmadas)
     // ========================================================================
     SONGS: [
       // Clásicos de Brindis y Fin de Año
@@ -116,31 +120,7 @@
       { id: 's37', title: 'Dame fuego', artist: 'Sandro', tag: 'Clásico' },
       { id: 's38', title: 'Rosa, rosa', artist: 'Sandro', tag: 'Clásico' },
       { id: 's39', title: 'Qué tendrá el petiso', artist: 'Ricky Maravilla', tag: 'Clásico' },
-      { id: 's40', title: 'El tren del cielo', artist: 'Soledad', tag: 'Clásico' },
-
-      // Extras típicos de Santa Fe y el Litoral
-      { id: 's41', title: 'Qué quiere la Chola', artist: 'Los Palmeras', tag: 'Santa Fe' },
-      { id: 's42', title: 'Olvídala', artist: 'Los Palmeras', tag: 'Santa Fe' },
-      { id: 's43', title: 'Tramposa y mentirosa', artist: 'Leo Mattioli', tag: 'Santa Fe' },
-      { id: 's44', title: 'Jurabas tú', artist: 'Los del Fuego', tag: 'Santa Fe' },
-      { id: 's45', title: 'Tatuaje', artist: 'Sergio Torres', tag: 'Santa Fe' },
-      { id: 's46', title: 'Hasta el sol de hoy', artist: 'Mario Pereyra', tag: 'Santa Fe' },
-      { id: 's47', title: 'La pachanga', artist: 'Vilma Palma e Vampiros', tag: 'Santa Fe' },
-      { id: 's48', title: 'Y dale alegría a mi corazón', artist: 'Fito Páez', tag: 'Santa Fe' },
-      { id: 's49', title: 'A Don Ata', artist: 'Soledad', tag: 'Santa Fe' },
-      { id: 's50', title: 'Oye mujer', artist: 'Ke Personajes', tag: 'Litoral' },
-
-      // Extras infaltables de fiesta argentina
-      { id: 's51', title: 'El murguero', artist: 'Los Auténticos Decadentes', tag: 'Fiesta' },
-      { id: 's52', title: 'No te creas tan importante', artist: 'Damas Gratis', tag: 'Cumbia' },
-      { id: 's53', title: 'Me vas a extrañar', artist: 'Damas Gratis', tag: 'Cumbia' },
-      { id: 's54', title: 'Corazón mentiroso', artist: 'Karina', tag: 'Cumbia' },
-      { id: 's55', title: 'Universo paralelo', artist: 'La Konga', tag: 'Cuarteto' },
-      { id: 's56', title: 'Violeta', artist: 'Alcides', tag: 'Clásico' },
-      { id: 's57', title: 'Don', artist: 'Miranda!', tag: 'Pop AR' },
-      { id: 's58', title: 'Flaca', artist: 'Andrés Calamaro', tag: 'Rock AR' },
-      { id: 's59', title: 'Te quiero tanto', artist: 'Sergio Denis', tag: 'Clásico' },
-      { id: 's60', title: 'La ley y la trampa', artist: 'El Chaqueño Palavecino', tag: 'Folklore' }
+      { id: 's40', title: 'El tren del cielo', artist: 'Soledad', tag: 'Clásico' }
     ]
   };
 
