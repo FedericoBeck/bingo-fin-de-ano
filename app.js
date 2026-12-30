@@ -2760,6 +2760,34 @@
     el('btn-copy-admin-url').addEventListener('click', function () {
       copyInputValue('share-admin-url');
     });
+
+    // Cerrar modales al tocar el fondo oscuro
+    ['pin-modal', 'celebration-modal', 'inspector-modal', 'share-modal'].forEach(function (modalId) {
+      var backdrop = el(modalId);
+      if (!backdrop) return;
+      backdrop.addEventListener('click', function (ev) {
+        if (ev.target === backdrop) {
+          backdrop.classList.add('hidden');
+        }
+      });
+    });
+
+    // Tecla Escape para cerrar cualquier modal o el Modo Pantalla
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape') return;
+      var modalIds = ['celebration-modal', 'pin-modal', 'inspector-modal', 'share-modal'];
+      for (var i = 0; i < modalIds.length; i++) {
+        var m = el(modalIds[i]);
+        if (m && !m.classList.contains('hidden')) {
+          m.classList.add('hidden');
+          return;
+        }
+      }
+      if (appState.tvMode) {
+        appState.tvMode = false;
+        el('tv-overlay').classList.add('hidden');
+      }
+    });
   }
 
   function startCountdownTicker() {
