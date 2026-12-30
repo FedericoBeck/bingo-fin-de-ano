@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#070812" />
+  <title>Bingo Musical · Fin de Año 2026 → 2027</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="ambient-stars" aria-hidden="true"></div>
+  <canvas id="fx-canvas" aria-hidden="true"></canvas>
+
+  <!-- ======================================================================
+       VIEW 1: WELCOME / BIENVENIDA
+       ====================================================================== -->
+  <section id="view-welcome" class="view">
+    <div class="shell shell-narrow">
+      <header class="welcome-hero">
+        <div class="year-badge">
+          <span>🥂</span>
+          <span id="welcome-year-label">Fin de Año · 2026 → 2027</span>
+          <span>✨</span>
+        </div>
+        <h1 class="hero-title" id="welcome-title">Bingo Musical</h1>
+        <p class="hero-subtitle" id="welcome-subtitle">
+          Elegí tu nombre, recibí tu cartón único y marcá cada canción que suena.
+          Cuando hacés <strong>Línea horizontal</strong> o <strong>Bingo</strong>, ¡se festeja y se le avisa al admin en vivo!
+        </p>
+        <div class="hero-rules">
+          <span class="pill pill-gold">➡️ Línea = 3 en fila horizontal</span>
+          <span class="pill">🎆 Bingo = las 9 canciones</span>
+          <span class="pill" id="welcome-round-pill">Ronda 1</span>
+        </div>
+      </header>
+
+      <main class="glass-panel">
+        <div class="panel-heading">
+          <div>
+            <h2 class="panel-title">¿Quién sos? Elegí tu nombre</h2>
+            <p class="panel-desc">Tu cartón queda guardado en este dispositivo para que no pierdas lo tachado.</p>
+          </div>
+          <span class="pill" id="welcome-sync-pill">
+            <span class="dot"></span>
+            <span id="welcome-sync-text">Listo</span>
+          </span>
+        </div>
+
+        <div id="player-grid" class="player-grid" role="list" aria-label="Lista de invitados"></div>
+
+        <form id="custom-player-form" class="custom-guest" autocomplete="off">
+          <input
+            id="custom-player-input"
+            class="input"
+            type="text"
+            maxlength="24"
+            placeholder="¿No estás en la lista? Escribí tu nombre..."
+            aria-label="Otro invitado"
+          />
+          <button type="submit" class="btn btn-gold">Entrar con mi cartón ✨</button>
+        </form>
+      </main>
+
+      <footer class="welcome-footer">
+        <span>🎆 Edición v1 base · canciones de ejemplo listas para reemplazar</span>
+        <button id="btn-open-admin" type="button" class="btn btn-ghost btn-sm footer-admin-btn">
+          👑 Admin
+        </button>
+      </footer>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       VIEW 2: PLAYER BINGO CARD / CARTÓN INTERACTIVO
+       ====================================================================== -->
+  <section id="view-player" class="view hidden">
+    <div class="shell shell-narrow">
+      <div class="topbar">
+        <div class="topbar-left">
+          <button id="btn-back-welcome" type="button" class="btn btn-sm">← Cambiar nombre</button>
+          <div class="player-identity">
+            <div id="player-badge-emoji" class="player-identity-emoji">✨</div>
+            <div>
+              <div id="player-badge-name" class="player-identity-name">Invitado</div>
+              <div id="player-badge-round" class="player-identity-meta">Ronda 1 · Cartón único</div>
+            </div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button id="btn-player-sound" type="button" class="btn btn-icon" title="Activar/silenciar sonido" aria-label="Sonido">🔊</button>
+          <span id="player-sync-pill" class="pill pill-online">
+            <span class="dot"></span>
+            <span id="player-sync-text">En vivo</span>
+          </span>
+        </div>
+      </div>
+
+      <div id="round-update-banner" class="round-banner hidden">
+        <div>
+          <strong>🎉 ¡Empezó la <span id="round-update-number">Ronda 2</span>!</strong>
+          <div style="font-size: 0.85rem; color: var(--text-soft);">Tocá el botón para recibir tu cartón nuevo.</div>
+        </div>
+        <button id="btn-accept-new-round" type="button" class="btn btn-gold btn-sm">Cargar cartón nuevo</button>
+      </div>
+
+      <div class="status-strip">
+        <div class="progress-wrap">
+          <div class="progress-bar" aria-label="Progreso del cartón">
+            <div id="player-progress-fill" class="progress-fill"></div>
+          </div>
+          <span id="player-progress-label" class="progress-label">0 / 9</span>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <span id="player-lines-pill" class="pill">0 / 3 líneas</span>
+          <span id="player-bingo-pill" class="pill pill-gold hidden">🎆 ¡BINGO!</span>
+        </div>
+      </div>
+
+      <main id="bingo-card-frame" class="card-frame">
+        <div class="card-header">
+          <h1 class="card-brand">BINGO MUSICAL</h1>
+          <p class="card-sub">Tocá cada canción cuando suene · Una <strong>Línea</strong> son 3 casilleros en fila horizontal</p>
+        </div>
+
+        <div id="bingo-rows" class="bingo-rows" aria-label="Cartón de bingo 3 por 3"></div>
+      </main>
+
+      <div id="player-delivery-box" class="delivery-box hidden">
+        <span id="player-delivery-text"></span>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button id="btn-retry-notify" type="button" class="btn btn-sm hidden">↻ Reintentar envío</button>
+          <a id="btn-whatsapp-fallback" class="btn btn-mint btn-sm hidden" target="_blank" rel="noopener">📲 Avisar por WhatsApp</a>
+        </div>
+      </div>
+
+      <div class="card-actions">
+        <button id="btn-replay-celebration" type="button" class="btn btn-sm hidden">🎆 Ver festejo de nuevo</button>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto;">
+          <button id="btn-clear-marks" type="button" class="btn btn-ghost btn-sm">↺ Limpiar marcas</button>
+          <button id="btn-player-admin" type="button" class="btn btn-ghost btn-sm">👑 Admin</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       VIEW 3: ADMIN DASHBOARD / PANEL DEL ADMINISTRADOR
+       ====================================================================== -->
+  <section id="view-admin" class="view hidden">
+    <div class="shell">
+      <div class="topbar">
+        <div class="topbar-left">
+          <button id="btn-admin-back" type="button" class="btn btn-sm">← Inicio</button>
+          <div class="player-identity">
+            <div class="player-identity-emoji">👑</div>
+            <div>
+              <div class="player-identity-name">Panel Admin · Fin de Año</div>
+              <div id="admin-meta-label" class="player-identity-meta">Ronda 1 · Escuchando avisos</div>
+            </div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button id="btn-admin-tv" type="button" class="btn btn-gold btn-sm">📺 Modo Pantalla</button>
+          <button id="btn-admin-share" type="button" class="btn btn-sm">🔗 Links y Sala</button>
+          <button id="btn-admin-sound" type="button" class="btn btn-icon" title="Activar/silenciar sonido" aria-label="Sonido">🔊</button>
+          <span id="admin-sync-pill" class="pill pill-online">
+            <span class="dot"></span>
+            <span id="admin-sync-text">En vivo</span>
+          </span>
+        </div>
+      </div>
+
+      <div id="admin-live-alert" class="admin-live-alert hidden">
+        <div>
+          <strong id="admin-live-alert-title" style="font-size: 1.08rem;">🎉 ¡Nuevo aviso!</strong>
+          <div id="admin-live-alert-desc" style="font-size: 0.9rem; color: var(--text-soft);"></div>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button id="btn-admin-alert-fireworks" type="button" class="btn btn-gold btn-sm">🎆 Fuegos</button>
+          <button id="btn-admin-alert-dismiss" type="button" class="btn btn-ghost btn-sm">Cerrar</button>
+        </div>
+      </div>
+
+      <div class="admin-stats">
+        <div class="stat-card">
+          <div class="stat-label">Ronda actual</div>
+          <div id="stat-round" class="stat-value">1</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Canciones sonaron</div>
+          <div id="stat-played" class="stat-value">0 / 30</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Avisos de Línea</div>
+          <div id="stat-lineas" class="stat-value">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Avisos de Bingo</div>
+          <div id="stat-bingos" class="stat-value">0</div>
+        </div>
+      </div>
+
+      <div class="spotlight-grid">
+        <div class="spotlight">
+          <div class="spotlight-kicker">✨ Primera Línea</div>
+          <div id="spotlight-linea-name" class="spotlight-name">Esperando ganadora/o…</div>
+          <div id="spotlight-linea-meta" class="spotlight-meta">Todavía nadie completó 3 en fila horizontal.</div>
+        </div>
+        <div class="spotlight bingo">
+          <div class="spotlight-kicker">🎆 Primer Bingo</div>
+          <div id="spotlight-bingo-name" class="spotlight-name">Esperando campeón/a…</div>
+          <div id="spotlight-bingo-meta" class="spotlight-meta">Todavía nadie completó las 9 canciones.</div>
+        </div>
+      </div>
+
+      <div class="admin-grid">
+        <!-- Left column: Live Alert Feed -->
+        <div class="glass-panel">
+          <div class="panel-heading">
+            <div>
+              <h2 class="panel-title">Avisos en vivo</h2>
+              <p class="panel-desc">Se cruzan automáticamente con las canciones que marcaste como sonadas.</p>
+            </div>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              <button id="btn-test-linea" type="button" class="btn btn-sm">✨ Probar Línea</button>
+              <button id="btn-test-bingo" type="button" class="btn btn-gold btn-sm">🎆 Probar Bingo</button>
+            </div>
+          </div>
+
+          <div id="admin-feed" class="feed-list">
+            <div class="feed-empty">
+              Todavía no llegaron avisos en esta ronda.<br />
+              Cuando alguien haga Línea o Bingo, va a aparecer acá al instante.
+            </div>
+          </div>
+
+          <div style="margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center;">
+            <button id="btn-admin-refresh" type="button" class="btn btn-ghost btn-sm">↻ Actualizar avisos</button>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button id="btn-new-round" type="button" class="btn btn-gold btn-sm">🔄 Nueva ronda</button>
+              <button id="btn-clear-feed" type="button" class="btn btn-danger btn-sm">🗑 Limpiar avisos</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right column: DJ Song Drawer & Checklist -->
+        <div class="glass-panel">
+          <div class="panel-heading">
+            <div>
+              <h2 class="panel-title">Control de canciones (DJ)</h2>
+              <p class="panel-desc">Marcá las que ya sonaron para validar avisos.</p>
+            </div>
+            <span id="dj-progress-pill" class="pill pill-gold">0 / 30</span>
+          </div>
+
+          <div class="drawer-box">
+            <div class="stat-label">Última canción sorteada</div>
+            <div id="drawer-song-title" class="drawer-song-title">Tocá para sortear</div>
+            <div id="drawer-song-artist" class="drawer-song-artist">—</div>
+            <div style="display: flex; justify-content: center; gap: 8px; flex-wrap: wrap;">
+              <button id="btn-draw-song" type="button" class="btn btn-gold btn-sm">🎲 Sortear canción</button>
+              <button id="btn-reset-songs" type="button" class="btn btn-ghost btn-sm">Reiniciar lista</button>
+            </div>
+          </div>
+
+          <input id="dj-search-input" class="input" type="text" placeholder="Buscar canción o artista..." style="width: 100%;" />
+          <div id="dj-song-list" class="dj-list"></div>
+        </div>
+      </div>
+
+      <!-- Players & Cards Inspector -->
+      <div class="glass-panel admin-section">
+        <div class="panel-heading">
+          <div>
+            <h2 class="panel-title">Cartones de los invitados</h2>
+            <p class="panel-desc">Tocá cualquier nombre para ver su cartón exacto de la ronda actual.</p>
+          </div>
+        </div>
+        <div id="admin-player-grid" class="admin-player-grid"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       BIG SCREEN / TV MODE OVERLAY
+       ====================================================================== -->
+  <div id="tv-overlay" class="tv-overlay hidden" role="dialog" aria-label="Modo Pantalla Grande">
+    <div class="tv-header">
+      <div class="tv-brand">🥂 Bingo Musical · 2026 → 2027</div>
+      <div style="display: flex; gap: 10px; align-items: center;">
+        <button id="btn-tv-fireworks" type="button" class="btn btn-gold btn-sm">🎆 Fuegos</button>
+        <button id="btn-tv-close" type="button" class="btn btn-sm">✕ Salir</button>
+      </div>
+    </div>
+
+    <div class="tv-center">
+      <div id="tv-kicker" class="tv-kicker">Ronda 1 · En vivo</div>
+      <h2 id="tv-main-title" class="tv-main-title">¡Que suene la música!</h2>
+      <div id="tv-sub" class="tv-sub">Completá 3 en fila horizontal para hacer Línea · 9 canciones para ¡BINGO!</div>
+    </div>
+
+    <div class="tv-footer">
+      <span id="tv-stat-played">Canciones sonadas: 0</span>
+      <span id="tv-stat-lineas">Líneas: 0</span>
+      <span id="tv-stat-bingos">Bingos: 0</span>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL: ADMIN PIN
+       ====================================================================== -->
+  <div id="pin-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
+    <div class="modal">
+      <button id="btn-pin-close" type="button" class="btn btn-icon btn-sm modal-close" aria-label="Cerrar">✕</button>
+      <h2 id="pin-modal-title" class="panel-title" style="font-size: 1.3rem;">👑 Acceso Administrador</h2>
+      <p class="panel-desc" style="margin-top: 6px;">
+        Ingresá el PIN para abrir el panel de avisos y control de canciones.
+        <br /><span style="color: var(--gold-bright);">Tip:</span> con <code>?admin=1</code> en el link entrás directo sin PIN.
+      </p>
+      <form id="pin-form" style="margin-top: 18px; display: flex; flex-direction: column; gap: 12px;">
+        <input id="pin-input" class="input" type="password" inputmode="numeric" placeholder="PIN de administrador" autocomplete="off" />
+        <div id="pin-error" class="hidden" style="color: var(--danger); font-size: 0.85rem; font-weight: 600;">PIN incorrecto. Probá de nuevo.</div>
+        <button type="submit" class="btn btn-gold">Entrar al Panel</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL: CELEBRATION (LÍNEA / BINGO)
+       ====================================================================== -->
+  <div id="celebration-modal" class="modal-backdrop celebration-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="celeb-title">
+    <div id="celebration-card" class="modal celebration-modal">
+      <div id="celeb-emoji" class="celeb-emoji">✨</div>
+      <h2 id="celeb-title" class="celeb-title">¡LÍNEA!</h2>
+      <p id="celeb-sub" class="celeb-sub">¡Completaste 3 canciones en fila horizontal!</p>
+      <div id="celeb-songs" class="celeb-songs"></div>
+      <div id="celeb-status" class="celeb-status">✓ Aviso enviado al Admin</div>
+      <div class="celeb-actions">
+        <button id="btn-celeb-more-fx" type="button" class="btn btn-gold hidden">🎇 ¡Más fuegos artificiales!</button>
+        <button id="btn-celeb-close" type="button" class="btn">Seguir jugando</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL: PLAYER CARD INSPECTOR (ADMIN)
+       ====================================================================== -->
+  <div id="inspector-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="inspector-title">
+    <div class="modal modal-wide">
+      <button id="btn-inspector-close" type="button" class="btn btn-icon btn-sm modal-close" aria-label="Cerrar">✕</button>
+      <h2 id="inspector-title" class="panel-title" style="font-size: 1.3rem;">Cartón</h2>
+      <p id="inspector-sub" class="panel-desc" style="margin-top: 4px;"></p>
+      <div id="inspector-grid" class="inspector-grid"></div>
+      <div style="margin-top: 18px; display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
+        <a id="inspector-open-link" class="btn btn-gold btn-sm" target="_blank" rel="noopener">Abrir como jugador</a>
+        <button id="btn-inspector-done" type="button" class="btn btn-sm">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODAL: SHARE LINKS & ROOM SYNC (ADMIN)
+       ====================================================================== -->
+  <div id="share-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="share-title">
+    <div class="modal modal-wide">
+      <button id="btn-share-close" type="button" class="btn btn-icon btn-sm modal-close" aria-label="Cerrar">✕</button>
+      <h2 id="share-title" class="panel-title" style="font-size: 1.3rem;">🔗 Links para compartir y Sala en vivo</h2>
+      <p class="panel-desc" style="margin-top: 6px;">
+        Todos los dispositivos que abran estos links con la misma sala se sincronizan en tiempo real vía <strong>ntfy.sh</strong> (sin base de datos ni registros).
+      </p>
+
+      <div class="link-box">
+        <div class="link-label">Link para los invitados</div>
+        <div class="link-row">
+          <input id="share-player-url" class="link-url" type="text" readonly />
+          <button id="btn-copy-player-url" type="button" class="btn btn-gold btn-sm">Copiar</button>
+        </div>
+      </div>
+
+      <div class="link-box">
+        <div class="link-label">Link directo Admin (sin PIN)</div>
+        <div class="link-row">
+          <input id="share-admin-url" class="link-url" type="text" readonly />
+          <button id="btn-copy-admin-url" type="button" class="btn btn-sm">Copiar</button>
+        </div>
+      </div>
+
+      <div class="link-box">
+        <div class="link-label">Canal de sala actual (topic)</div>
+        <div class="link-row">
+          <input id="share-topic-value" class="link-url" type="text" readonly />
+          <span id="share-sync-state" class="pill pill-online">En vivo</span>
+        </div>
+      </div>
+
+      <div style="margin-top: 16px; display: flex; justify-content: flex-end;">
+        <button id="btn-share-done" type="button" class="btn btn-sm">Listo</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

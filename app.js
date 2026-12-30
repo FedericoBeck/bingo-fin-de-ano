@@ -1,0 +1,1907 @@
+/* ==========================================================================
+ * BINGO MUSICAL DE FIN DE AÑO · ENGINE & UI (v1)
+ * Zero dependencies · Works on GitHub Pages, localhost & file://
+ * Exposes window.BingoEngine (browser) and module.exports (Node tests)
+ * ========================================================================== */
+
+(function (root) {
+  'use strict';
+
+  var STORAGE_PREFIX = 'bingo_fin_de_ano_v1_';
+  var BROADCAST_NAME = 'bingo_fin_de_ano_sync_v1';
+  var STORAGE_SIGNAL_KEY = STORAGE_PREFIX + 'sync_signal';
+
+  /* ========================================================================
+   * 1. PURE CORE LOGIC (Determinism, Card Generation & Horizontal Evaluation)
+   * ======================================================================== */
+
+  function slugify(str) {
+    return String(str || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32) || 'invitado';
+  }
+
+  function hashFNV1a(str) {
+    var h = 2166136261 >>> 0;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+  }
+
+  function createMulberry32(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6d2b79f5) >>> 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function generateCard(round, playerId, data) {
+    var cfg = data || root.BINGO_DATA;
+    var rows = Number(cfg.GRID_ROWS) || 3;
+    var cols = Number(cfg.GRID_COLS) || 3;
+    var total = rows * cols;
+    var songs = Array.isArray(cfg.SONGS) ? cfg.SONGS.slice() : [];
+
+    if (songs.length < total) {
+      throw new Error('Se necesitan al menos ' + total + ' canciones en BINGO_DATA.SONGS');
+    }
+
+    var seedStr = String(round) + '::' + String(playerId);
+    var rng = createMulberry32(hashFNV1a(seedStr));
+
+    // Fisher-Yates shuffle determinístico
+    for (var i = songs.length - 1; i > 0; i--) {
+      var j = Math.floor(rng() * (i + 1));
+      var tmp = songs[i];
+      songs[i] = songs[j];
+      songs[j] = tmp;
+    }
+
+    return songs.slice(0, total);
+  }
+
+  /**
+   * Evalúa el cartón.
+   * REGLA ESTRICTA:
+   *  - LÍNEA = una fila HORIZONTAL completa (ej. [0,1,2], [3,4,5], [6,7,8]).
+   *    Columnas verticales y diagonales NO cuentan como línea.
+   *  - BINGO = todos los casilleros (rows * cols) marcados.
+   */
+  function evaluateBoard(markedIndices, rows, cols) {
+    var rCount = Number(rows) || 3;
+    var cCount = Number(cols) || 3;
+    var total = rCount * cCount;
+    var markedSet = new Set();
+
+    if (Array.isArray(markedIndices)) {
+      for (var k = 0; k < markedIndices.length; k++) {
+        var idx = Number(markedIndices[k]);
+        if (Number.isInteger(idx) && idx >= 0 && idx < total) {
+          markedSet.add(idx);
+        }
+      }
+    }
+
+    var completedRows = [];
+    for (var r = 0; r < rCount; r++) {
+      var rowComplete = true;
+      for (var c = 0; c < cCount; c++) {
+        if (!markedSet.has(r * cCount + c)) {
+          rowComplete = false;
+          break;
+        }
+      }
+      if (rowComplete) {
+        completedRows.push(r);
+      }
+    }
+
+    var markedCount = markedSet.size;
+    var hasLinea = completedRows.length > 0;
+    var hasBingo = markedCount === total;
+
+    return {
+      completedRows: completedRows,
+      hasLinea: hasLinea,
+      hasBingo: hasBingo,
+      markedCount: markedCount,
+      total: total
+    };
+  }
+
+  function makeEventId(type, round, playerId, detail) {
+    var rand = Math.random().toString(36).slice(2, 7);
+    return type + '-' + round + '-' + slugify(playerId) + '-' + (detail != null ? detail : 'x') + '-' + Date.now().toString(36) + '-' + rand;
+  }
+
+  function sanitizeTopic(raw) {
+    return String(raw || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64);
+  }
+
+  var BingoEngine = {
+    generateCard: generateCard,
+    evaluateBoard: evaluateBoard,
+    hashFNV1a: hashFNV1a,
+    createMulberry32: createMulberry32,
+    slugify: slugify,
+    sanitizeTopic: sanitizeTopic
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = BingoEngine;
+  }
+  if (root) {
+    root.BingoEngine = BingoEngine;
+  }
+
+  // En entorno Node (tests automáticos) terminamos acá.
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return;
+  }
+
+  /* ========================================================================
+   * 2. WEB AUDIO SYNTH (Zero external audio files)
+   * ======================================================================== */
+
+  var SoundFX = {
+    ctx: null,
+    muted: false,
+
+    loadPref: function () {
+      try {
+        this.muted = localStorage.getItem(STORAGE_PREFIX + 'muted') === '1';
+      } catch (e) {
+        this.muted = false;
+      }
+      return this.muted;
+    },
+
+    toggleMute: function () {
+      this.muted = !this.muted;
+      try {
+        localStorage.setItem(STORAGE_PREFIX + 'muted', this.muted ? '1' : '0');
+      } catch (e) {}
+      return this.muted;
+    },
+
+    ensureCtx: function () {
+      if (this.muted) return null;
+      var AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!this.ctx) {
+        try {
+          this.ctx = new AudioCtx();
+        } catch (e) {
+          return null;
+        }
+      }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(function () {});
+      }
+      return this.ctx;
+    },
+
+    tone: function (freq, startOffset, duration, type, gainPeak, endFreq) {
+      var ctx = this.ensureCtx();
+      if (!ctx) return;
+      var now = ctx.currentTime + (startOffset || 0);
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = type || 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+      }
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(gainPeak || 0.14, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    },
+
+    noisePop: function (startOffset, duration, gainPeak) {
+      var ctx = this.ensureCtx();
+      if (!ctx) return;
+      var sampleRate = ctx.sampleRate;
+      var len = Math.floor(sampleRate * duration);
+      var buffer = ctx.createBuffer(1, len, sampleRate);
+      var data = buffer.getChannelData(0);
+      for (var i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.25));
+      }
+      var src = ctx.createBufferSource();
+      src.buffer = buffer;
+      var filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 900 + Math.random() * 1400;
+      var gain = ctx.createGain();
+      var now = ctx.currentTime + (startOffset || 0);
+      gain.gain.setValueAtTime(gainPeak || 0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+    },
+
+    playTap: function (isMarking) {
+      if (isMarking) {
+        this.tone(587.33, 0, 0.11, 'sine', 0.13, 880);
+        this.tone(880, 0.05, 0.16, 'triangle', 0.08);
+      } else {
+        this.tone(360, 0, 0.1, 'sine', 0.09, 250);
+      }
+    },
+
+    playLinea: function () {
+      var notes = [523.25, 659.25, 783.99, 1046.5];
+      for (var i = 0; i < notes.length; i++) {
+        this.tone(notes[i], i * 0.09, 0.42, 'triangle', 0.14);
+      }
+      this.tone(1318.5, 0.36, 0.6, 'sine', 0.11);
+    },
+
+    playBingo: function () {
+      var fanfare = [
+        [523.25, 0, 0.18],
+        [659.25, 0.12, 0.18],
+        [783.99, 0.24, 0.18],
+        [1046.5, 0.36, 0.55],
+        [783.99, 0.62, 0.16],
+        [1046.5, 0.76, 0.9]
+      ];
+      for (var i = 0; i < fanfare.length; i++) {
+        this.tone(fanfare[i][0], fanfare[i][1], fanfare[i][2], 'triangle', 0.16);
+      }
+      this.tone(1567.98, 0.76, 0.95, 'sine', 0.12);
+      // Firework pops
+      for (var p = 0; p < 5; p++) {
+        this.noisePop(0.35 + p * 0.38, 0.28, 0.11);
+        this.tone(160 + Math.random() * 120, 0.35 + p * 0.38, 0.18, 'sine', 0.08, 60);
+      }
+    },
+
+    playAdminAlert: function (isBingo) {
+      if (isBingo) {
+        this.playBingo();
+      } else {
+        this.tone(880, 0, 0.22, 'sine', 0.16);
+        this.tone(1174.66, 0.16, 0.35, 'sine', 0.16);
+        this.tone(1318.5, 0.32, 0.45, 'triangle', 0.14);
+      }
+    },
+
+    playDrawTick: function () {
+      this.tone(660, 0, 0.08, 'triangle', 0.09, 990);
+    }
+  };
+
+  /* ========================================================================
+   * 3. CANVAS FX ENGINE (Línea Shimmer/Confetti & Bingo Fireworks Spectacular)
+   * ======================================================================== */
+
+  var FXEngine = {
+    canvas: null,
+    ctx: null,
+    width: 0,
+    height: 0,
+    dpr: 1,
+    rafId: null,
+    rockets: [],
+    particles: [],
+    confetti: [],
+    salvoTimers: [],
+
+    PALETTE_GOLD: ['#fff6d1', '#ffe082', '#f5c860', '#e3a52c', '#ffffff'],
+    PALETTE_PARTY: ['#ffe082', '#ff6b9d', '#a78bfa', '#4ade80', '#38bdf8', '#fff5cc', '#fb7185'],
+
+    init: function () {
+      this.canvas = document.getElementById('fx-canvas');
+      if (!this.canvas) return;
+      this.ctx = this.canvas.getContext('2d');
+      this.resize();
+      var self = this;
+      window.addEventListener('resize', function () {
+        self.resize();
+      });
+    },
+
+    resize: function () {
+      if (!this.canvas) return;
+      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.width = window.innerWidth;
+      this.height = window.innerHeight;
+      this.canvas.width = Math.floor(this.width * this.dpr);
+      this.canvas.height = Math.floor(this.height * this.dpr);
+      if (this.ctx) {
+        this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      }
+    },
+
+    ensureLoop: function () {
+      if (this.rafId) return;
+      var self = this;
+      var tick = function () {
+        self.updateAndDraw();
+        if (self.rockets.length || self.particles.length || self.confetti.length) {
+          self.rafId = requestAnimationFrame(tick);
+        } else {
+          self.rafId = null;
+          if (self.ctx) {
+            self.ctx.clearRect(0, 0, self.width, self.height);
+          }
+        }
+      };
+      this.rafId = requestAnimationFrame(tick);
+    },
+
+    spawnConfettiBurst: function (originX, originY, count, palette, angleMin, angleMax) {
+      for (var i = 0; i < count; i++) {
+        var angle = angleMin + Math.random() * (angleMax - angleMin);
+        var speed = 6 + Math.random() * 11;
+        this.confetti.push({
+          x: originX,
+          y: originY,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - (2 + Math.random() * 3),
+          w: 6 + Math.random() * 6,
+          h: 4 + Math.random() * 5,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 0.28,
+          color: palette[Math.floor(Math.random() * palette.length)],
+          life: 1,
+          decay: 0.008 + Math.random() * 0.007,
+          gravity: 0.18 + Math.random() * 0.08
+        });
+      }
+      this.ensureLoop();
+    },
+
+    spawnRocket: function (targetXRatio) {
+      var x = (targetXRatio != null ? targetXRatio : (0.14 + Math.random() * 0.72)) * this.width;
+      var targetY = (0.14 + Math.random() * 0.34) * this.height;
+      var color = this.PALETTE_PARTY[Math.floor(Math.random() * this.PALETTE_PARTY.length)];
+      this.rockets.push({
+        x: x,
+        y: this.height + 16,
+        vx: (Math.random() - 0.5) * 2.2,
+        vy: -(11 + Math.random() * 4.5),
+        targetY: targetY,
+        color: color,
+        style: ['peony', 'willow', 'ring'][Math.floor(Math.random() * 3)],
+        trail: []
+      });
+      this.ensureLoop();
+    },
+
+    explodeRocket: function (r) {
+      var isWillow = r.style === 'willow';
+      var isRing = r.style === 'ring';
+      var count = isWillow ? 64 : (isRing ? 44 : 58);
+      var palette = isWillow ? this.PALETTE_GOLD : [r.color, '#fff7d6', this.PALETTE_PARTY[Math.floor(Math.random() * this.PALETTE_PARTY.length)]];
+
+      for (var i = 0; i < count; i++) {
+        var angle = isRing
+          ? (i / count) * Math.PI * 2
+          : Math.random() * Math.PI * 2;
+        var speed = isRing
+          ? (4.2 + Math.random() * 0.5)
+          : (1.5 + Math.random() * (isWillow ? 5.2 : 6.4));
+
+        this.particles.push({
+          x: r.x,
+          y: r.y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          size: isWillow ? 2.4 : (2 + Math.random() * 2.2),
+          color: palette[Math.floor(Math.random() * palette.length)],
+          life: 1,
+          decay: isWillow ? (0.011 + Math.random() * 0.006) : (0.015 + Math.random() * 0.012),
+          drag: isWillow ? 0.96 : 0.972,
+          gravity: isWillow ? 0.095 : 0.068,
+          glitter: Math.random() < 0.35
+        });
+      }
+    },
+
+    playLinea: function () {
+      if (!this.canvas) this.init();
+      this.resize();
+      // Doble explosión de confeti champagne desde ambos costados
+      this.spawnConfettiBurst(0, this.height * 0.45, 55, this.PALETTE_GOLD, -0.95, 0.2);
+      this.spawnConfettiBurst(this.width, this.height * 0.45, 55, this.PALETTE_GOLD, Math.PI - 0.2, Math.PI + 0.95);
+      var self = this;
+      setTimeout(function () {
+        self.spawnConfettiBurst(self.width * 0.5, self.height * 0.28, 36, self.PALETTE_GOLD, -Math.PI, 0);
+      }, 260);
+    },
+
+    playBingo: function () {
+      if (!this.canvas) this.init();
+      this.resize();
+      var self = this;
+
+      // Limpiar salvas previas para evitar saturación
+      for (var t = 0; t < this.salvoTimers.length; t++) {
+        clearTimeout(this.salvoTimers[t]);
+      }
+      this.salvoTimers = [];
+
+      // Confeti dorado cayendo desde arriba + laterales
+      this.spawnConfettiBurst(0, this.height * 0.55, 65, this.PALETTE_PARTY, -1.1, 0.15);
+      this.spawnConfettiBurst(this.width, this.height * 0.55, 65, this.PALETTE_PARTY, Math.PI - 0.15, Math.PI + 1.1);
+
+      // Múltiples olas de fuegos artificiales estilo Fin de Año
+      var waves = [
+        [0, [0.22, 0.5, 0.78]],
+        [450, [0.32, 0.68]],
+        [950, [0.18, 0.5, 0.82]],
+        [1500, [0.28, 0.72]],
+        [2100, [0.2, 0.45, 0.65, 0.84]],
+        [2850, [0.35, 0.62]],
+        [3450, [0.24, 0.5, 0.76]]
+      ];
+
+      waves.forEach(function (wave) {
+        var timer = setTimeout(function () {
+          wave[1].forEach(function (xr) {
+            self.spawnRocket(xr);
+          });
+        }, wave[0]);
+        self.salvoTimers.push(timer);
+      });
+
+      var confettiWave = setTimeout(function () {
+        self.spawnConfettiBurst(self.width * 0.5, -10, 75, self.PALETTE_GOLD, Math.PI * 0.15, Math.PI * 0.85);
+      }, 1200);
+      this.salvoTimers.push(confettiWave);
+    },
+
+    updateAndDraw: function () {
+      var ctx = this.ctx;
+      if (!ctx) return;
+      ctx.clearRect(0, 0, this.width, this.height);
+
+      // Rockets
+      for (var i = this.rockets.length - 1; i >= 0; i--) {
+        var r = this.rockets[i];
+        r.trail.push({ x: r.x, y: r.y });
+        if (r.trail.length > 10) r.trail.shift();
+
+        r.x += r.vx;
+        r.y += r.vy;
+        r.vy += 0.14;
+
+        ctx.beginPath();
+        for (var j = 0; j < r.trail.length; j++) {
+          var p = r.trail[j];
+          if (j === 0) ctx.moveTo(p.x, p.y);
+          else ctx.lineTo(p.x, p.y);
+        }
+        ctx.strokeStyle = 'rgba(255, 232, 163, 0.75)';
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff9df';
+        ctx.fill();
+
+        if (r.y <= r.targetY || r.vy >= -1.2) {
+          this.explodeRocket(r);
+          this.rockets.splice(i, 1);
+        }
+      }
+
+      // Explosion sparks
+      for (var k = this.particles.length - 1; k >= 0; k--) {
+        var sp = this.particles[k];
+        sp.vx *= sp.drag;
+        sp.vy = sp.vy * sp.drag + sp.gravity;
+        sp.x += sp.vx;
+        sp.y += sp.vy;
+        sp.life -= sp.decay;
+
+        if (sp.life <= 0) {
+          this.particles.splice(k, 1);
+          continue;
+        }
+
+        var alpha = sp.glitter && Math.random() < 0.3 ? sp.life * 0.35 : sp.life;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.fillStyle = sp.color;
+        ctx.shadowColor = sp.color;
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, sp.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Confetti
+      for (var c = this.confetti.length - 1; c >= 0; c--) {
+        var cf = this.confetti[c];
+        cf.x += cf.vx;
+        cf.y += cf.vy;
+        cf.vy += cf.gravity;
+        cf.vx *= 0.988;
+        cf.rot += cf.vrot;
+        cf.life -= cf.decay;
+
+        if (cf.life <= 0 || cf.y > this.height + 40) {
+          this.confetti.splice(c, 1);
+          continue;
+        }
+
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, cf.life));
+        ctx.translate(cf.x, cf.y);
+        ctx.rotate(cf.rot);
+        ctx.fillStyle = cf.color;
+        ctx.fillRect(-cf.w / 2, -cf.h / 2, cf.w, cf.h);
+        ctx.restore();
+      }
+    }
+  };
+
+  /* ========================================================================
+   * 4. DUAL-LAYER REAL-TIME SYNC (ntfy.sh + BroadcastChannel + localStorage)
+   * ======================================================================== */
+
+  var SyncEngine = {
+    topic: '',
+    channel: null,
+    es: null,
+    pollTimer: null,
+    seenIds: new Set(),
+    onEvent: null,
+    onStatus: null,
+    status: 'connecting',
+
+    init: function (topic, onEvent, onStatus) {
+      this.topic = sanitizeTopic(topic) || 'bingo-fin-de-ano-default';
+      this.onEvent = onEvent;
+      this.onStatus = onStatus;
+
+      // BroadcastChannel (misma máquina / pestañas)
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          if (this.channel) this.channel.close();
+          this.channel = new BroadcastChannel(BROADCAST_NAME + '_' + this.topic);
+          var self = this;
+          this.channel.onmessage = function (ev) {
+            if (ev && ev.data) {
+              self.receive(ev.data, 'local');
+            }
+          };
+        } catch (e) {}
+      }
+
+      // localStorage storage event fallback entre pestañas
+      var self2 = this;
+      window.addEventListener('storage', function (ev) {
+        if (ev.key === STORAGE_SIGNAL_KEY && ev.newValue) {
+          try {
+            var parsed = JSON.parse(ev.newValue);
+            if (parsed && parsed.topic === self2.topic && parsed.payload) {
+              self2.receive(parsed.payload, 'storage');
+            }
+          } catch (e) {}
+        }
+      });
+
+      this.setStatus('online');
+      this.connectSSE();
+    },
+
+    setStatus: function (next) {
+      this.status = next;
+      if (typeof this.onStatus === 'function') {
+        this.onStatus(next);
+      }
+    },
+
+    receive: function (payload, source) {
+      if (!payload || typeof payload !== 'object' || !payload.type) return;
+      var id = payload.eventId || (payload.type + '-' + payload.round + '-' + (payload.playerId || '') + '-' + (payload.ts || ''));
+      if (this.seenIds.has(id)) return;
+      this.seenIds.add(id);
+      if (typeof this.onEvent === 'function') {
+        this.onEvent(payload, source);
+      }
+    },
+
+    handleNtfyEnvelope: function (rawText) {
+      if (!rawText) return;
+      var envelope;
+      try {
+        envelope = JSON.parse(rawText);
+      } catch (e) {
+        return;
+      }
+      if (!envelope || envelope.event !== 'message' || !envelope.message) return;
+      var payload;
+      try {
+        payload = JSON.parse(envelope.message);
+      } catch (e) {
+        return;
+      }
+      this.receive(payload, 'ntfy');
+    },
+
+    connectSSE: function () {
+      if (typeof EventSource === 'undefined') {
+        this.startPolling();
+        return;
+      }
+      if (this.es) {
+        try { this.es.close(); } catch (e) {}
+        this.es = null;
+      }
+      var self = this;
+      var url = 'https://ntfy.sh/' + encodeURIComponent(this.topic) + '/sse?since=12h';
+      try {
+        this.es = new EventSource(url);
+        this.es.onopen = function () {
+          self.setStatus('online');
+          self.stopPolling();
+        };
+        this.es.onmessage = function (ev) {
+          self.setStatus('online');
+          self.handleNtfyEnvelope(ev.data);
+        };
+        this.es.onerror = function () {
+          self.setStatus('reconnecting');
+          self.startPolling();
+        };
+      } catch (e) {
+        this.setStatus('local');
+        this.startPolling();
+      }
+    },
+
+    startPolling: function () {
+      if (this.pollTimer) return;
+      var self = this;
+      this.pollOnce();
+      this.pollTimer = setInterval(function () {
+        self.pollOnce();
+      }, 12000);
+    },
+
+    stopPolling: function () {
+      if (this.pollTimer) {
+        clearInterval(this.pollTimer);
+        this.pollTimer = null;
+      }
+    },
+
+    pollOnce: function () {
+      var self = this;
+      var url = 'https://ntfy.sh/' + encodeURIComponent(this.topic) + '/json?poll=1&since=12h';
+      return fetch(url, { method: 'GET', cache: 'no-store' })
+        .then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.text();
+        })
+        .then(function (text) {
+          self.setStatus('online');
+          var lines = text.split('\n');
+          for (var i = 0; i < lines.length; i++) {
+            var line = lines[i].trim();
+            if (line) self.handleNtfyEnvelope(line);
+          }
+        })
+        .catch(function () {
+          self.setStatus('offline');
+        });
+    },
+
+    /**
+     * Publica en:
+     *  1) BroadcastChannel + localStorage (instantáneo en el mismo dispositivo)
+     *  2) ntfy.sh HTTPS POST SIN headers custom (CORS simple request)
+     */
+    publish: function (payload, meta) {
+      var enriched = Object.assign({}, payload, {
+        eventId: payload.eventId || makeEventId(payload.type, payload.round, payload.playerId, payload.rowIndex),
+        ts: payload.ts || Date.now()
+      });
+
+      this.seenIds.add(enriched.eventId);
+
+      // 1) Mirror local
+      if (this.channel) {
+        try { this.channel.postMessage(enriched); } catch (e) {}
+      }
+      try {
+        localStorage.setItem(STORAGE_SIGNAL_KEY, JSON.stringify({
+          topic: this.topic,
+          nonce: Math.random(),
+          payload: enriched
+        }));
+      } catch (e) {}
+
+      // 2) ntfy.sh remoto con query params y SIN custom headers
+      var title = (meta && meta.title) ? meta.title : 'Bingo Musical';
+      var priority = (meta && meta.priority) ? meta.priority : '4';
+      var tags = (meta && meta.tags) ? meta.tags : 'musical_note';
+      var qs = '?title=' + encodeURIComponent(title) +
+               '&priority=' + encodeURIComponent(priority) +
+               '&tags=' + encodeURIComponent(tags);
+      var url = 'https://ntfy.sh/' + encodeURIComponent(this.topic) + qs;
+
+      return fetch(url, {
+        method: 'POST',
+        body: JSON.stringify(enriched)
+      })
+        .then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return { ok: true, eventId: enriched.eventId, payload: enriched };
+        })
+        .catch(function (err) {
+          return { ok: false, error: err ? err.message : 'offline', eventId: enriched.eventId, payload: enriched };
+        });
+    }
+  };
+
+  /* ========================================================================
+   * 5. APPLICATION STATE & PERSISTENCE
+   * ======================================================================== */
+
+  var DATA = root.BINGO_DATA;
+  var params = new URLSearchParams(window.location.search);
+  var activeTopic = sanitizeTopic(params.get('sala') || DATA.SYNC_TOPIC) || DATA.SYNC_TOPIC;
+
+  var appState = {
+    view: 'welcome', // 'welcome' | 'player' | 'admin'
+    round: Number(DATA.DEFAULT_ROUND) || 1,
+    pendingRound: null,
+    player: null, // { id, name, emoji }
+    lastCelebration: null, // { type: 'LINEA'|'BINGO', songs: [...], rowIndex }
+    lastFailedNotify: null,
+    isAdminUnlocked: false,
+    tvMode: false,
+    admin: {
+      playedSongIds: [],
+      lastDrawnSongId: null,
+      events: [],
+      verifiedIds: [],
+      dismissedIds: []
+    }
+  };
+
+  function getJsonStorage(key, fallback) {
+    try {
+      var raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      return JSON.parse(raw);
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function setJsonStorage(key, val) {
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch (e) {}
+  }
+
+  function playerStateKey(round, playerId) {
+    return STORAGE_PREFIX + 'card_' + activeTopic + '_r' + round + '_' + playerId;
+  }
+
+  function loadPlayerCardState(round, playerId) {
+    return getJsonStorage(playerStateKey(round, playerId), {
+      marked: [],
+      notifiedRows: [],
+      notifiedBingo: false
+    });
+  }
+
+  function savePlayerCardState(round, playerId, state) {
+    setJsonStorage(playerStateKey(round, playerId), state);
+  }
+
+  function adminStateKey() {
+    return STORAGE_PREFIX + 'admin_' + activeTopic;
+  }
+
+  function loadAdminState() {
+    var saved = getJsonStorage(adminStateKey(), null);
+    if (saved && typeof saved === 'object') {
+      appState.round = Math.max(Number(DATA.DEFAULT_ROUND) || 1, Number(saved.round) || 1);
+      appState.admin.playedSongIds = Array.isArray(saved.playedSongIds) ? saved.playedSongIds : [];
+      appState.admin.lastDrawnSongId = saved.lastDrawnSongId || null;
+      appState.admin.events = Array.isArray(saved.events) ? saved.events : [];
+      appState.admin.verifiedIds = Array.isArray(saved.verifiedIds) ? saved.verifiedIds : [];
+      appState.admin.dismissedIds = Array.isArray(saved.dismissedIds) ? saved.dismissedIds : [];
+    }
+  }
+
+  function saveAdminState() {
+    setJsonStorage(adminStateKey(), {
+      round: appState.round,
+      playedSongIds: appState.admin.playedSongIds,
+      lastDrawnSongId: appState.admin.lastDrawnSongId,
+      events: appState.admin.events.slice(0, 120),
+      verifiedIds: appState.admin.verifiedIds,
+      dismissedIds: appState.admin.dismissedIds
+    });
+  }
+
+  /* ========================================================================
+   * 6. UI HELPERS
+   * ======================================================================== */
+
+  function el(id) {
+    return document.getElementById(id);
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function showToast(msg) {
+    var container = el('toast-container');
+    if (!container) return;
+    var node = document.createElement('div');
+    node.className = 'toast';
+    node.textContent = msg;
+    container.appendChild(node);
+    setTimeout(function () {
+      node.style.opacity = '0';
+      node.style.transition = 'opacity 0.25s ease';
+      setTimeout(function () {
+        if (node.parentNode) node.parentNode.removeChild(node);
+      }, 280);
+    }, 3000);
+  }
+
+  function formatTime(ts) {
+    try {
+      var d = new Date(ts || Date.now());
+      return d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function getBaseUrl() {
+    if (window.location.protocol === 'file:') {
+      return DATA.PUBLIC_URL || window.location.href.split('?')[0];
+    }
+    return window.location.origin + window.location.pathname;
+  }
+
+  function buildShareUrl(extraParams) {
+    var base = getBaseUrl();
+    var p = new URLSearchParams();
+    if (activeTopic !== DATA.SYNC_TOPIC) {
+      p.set('sala', activeTopic);
+    }
+    if (extraParams) {
+      Object.keys(extraParams).forEach(function (k) {
+        p.set(k, extraParams[k]);
+      });
+    }
+    var qs = p.toString();
+    return qs ? (base + '?' + qs) : base;
+  }
+
+  function findSongById(songId) {
+    for (var i = 0; i < DATA.SONGS.length; i++) {
+      if (DATA.SONGS[i].id === songId) return DATA.SONGS[i];
+    }
+    return null;
+  }
+
+  function updateSoundButtons() {
+    var icon = SoundFX.muted ? '🔇' : '🔊';
+    var b1 = el('btn-player-sound');
+    var b2 = el('btn-admin-sound');
+    if (b1) b1.textContent = icon;
+    if (b2) b2.textContent = icon;
+  }
+
+  function updateSyncBadges(status) {
+    var pairs = [
+      ['welcome-sync-pill', 'welcome-sync-text'],
+      ['player-sync-pill', 'player-sync-text'],
+      ['admin-sync-pill', 'admin-sync-text']
+    ];
+    var cls = 'pill pill-online';
+    var text = 'En vivo';
+    if (status === 'reconnecting') {
+      cls = 'pill pill-warn';
+      text = 'Reconectando…';
+    } else if (status === 'offline') {
+      cls = 'pill pill-error';
+      text = 'Sin conexión';
+    } else if (status === 'local') {
+      cls = 'pill pill-warn';
+      text = 'Solo local';
+    }
+    pairs.forEach(function (pair) {
+      var pill = el(pair[0]);
+      var label = el(pair[1]);
+      if (pill) pill.className = cls;
+      if (label) label.textContent = text;
+    });
+    var shareState = el('share-sync-state');
+    if (shareState) {
+      shareState.className = cls;
+      shareState.textContent = text;
+    }
+  }
+
+  function setView(viewName) {
+    appState.view = viewName;
+    el('view-welcome').classList.toggle('hidden', viewName !== 'welcome');
+    el('view-player').classList.toggle('hidden', viewName !== 'player');
+    el('view-admin').classList.toggle('hidden', viewName !== 'admin');
+
+    if (viewName === 'welcome') {
+      renderWelcome();
+    } else if (viewName === 'player') {
+      renderPlayerCard();
+    } else if (viewName === 'admin') {
+      renderAdmin();
+    }
+  }
+
+  /* ========================================================================
+   * 7. WELCOME VIEW
+   * ======================================================================== */
+
+  function renderWelcome() {
+    el('welcome-year-label').textContent = 'Fin de Año · ' + DATA.YEAR_FROM + ' → ' + DATA.YEAR_TO;
+    el('welcome-title').textContent = DATA.TITLE;
+    el('welcome-round-pill').textContent = 'Ronda ' + appState.round;
+
+    var grid = el('player-grid');
+    grid.innerHTML = '';
+
+    DATA.PLAYERS.forEach(function (player) {
+      var cardState = loadPlayerCardState(appState.round, player.id);
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'player-btn';
+      btn.setAttribute('role', 'listitem');
+      var badge = cardState.marked && cardState.marked.length > 0
+        ? '<span class="player-saved-badge">' + cardState.marked.length + '/9</span>'
+        : '';
+      btn.innerHTML = badge +
+        '<span class="player-emoji">' + escapeHtml(player.emoji) + '</span>' +
+        '<span class="player-name">' + escapeHtml(player.name) + '</span>';
+      btn.addEventListener('click', function () {
+        selectPlayer(player);
+      });
+      grid.appendChild(btn);
+    });
+  }
+
+  function selectPlayer(player) {
+    SoundFX.ensureCtx();
+    appState.player = {
+      id: slugify(player.id || player.name),
+      name: String(player.name).trim(),
+      emoji: player.emoji || '🎶'
+    };
+    appState.lastCelebration = null;
+    appState.lastFailedNotify = null;
+    setJsonStorage(STORAGE_PREFIX + 'last_player_' + activeTopic, appState.player);
+    el('player-delivery-box').classList.add('hidden');
+    el('btn-replay-celebration').classList.add('hidden');
+    setView('player');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  /* ========================================================================
+   * 8. PLAYER BINGO CARD VIEW
+   * ======================================================================== */
+
+  function renderPlayerCard(shimmerRowIndex) {
+    if (!appState.player) {
+      setView('welcome');
+      return;
+    }
+
+    var rows = Number(DATA.GRID_ROWS) || 3;
+    var cols = Number(DATA.GRID_COLS) || 3;
+    var cardSongs = generateCard(appState.round, appState.player.id, DATA);
+    var pState = loadPlayerCardState(appState.round, appState.player.id);
+    var evaluation = evaluateBoard(pState.marked, rows, cols);
+
+    el('player-badge-emoji').textContent = appState.player.emoji;
+    el('player-badge-name').textContent = appState.player.name;
+    el('player-badge-round').textContent = 'Ronda ' + appState.round + ' · Cartón único';
+
+    var pct = Math.round((evaluation.markedCount / evaluation.total) * 100);
+    el('player-progress-fill').style.width = pct + '%';
+    el('player-progress-label').textContent = evaluation.markedCount + ' / ' + evaluation.total;
+    el('player-lines-pill').textContent = evaluation.completedRows.length + ' / ' + rows + ' líneas';
+    el('player-bingo-pill').classList.toggle('hidden', !evaluation.hasBingo);
+    el('bingo-card-frame').classList.toggle('is-bingo', evaluation.hasBingo);
+
+    // Banner de nueva ronda si llegó evento del admin
+    var banner = el('round-update-banner');
+    if (appState.pendingRound && appState.pendingRound > appState.round) {
+      el('round-update-number').textContent = 'Ronda ' + appState.pendingRound;
+      banner.classList.remove('hidden');
+    } else {
+      banner.classList.add('hidden');
+    }
+
+    var rowsContainer = el('bingo-rows');
+    rowsContainer.innerHTML = '';
+
+    for (var r = 0; r < rows; r++) {
+      var isComplete = evaluation.completedRows.indexOf(r) !== -1;
+      var wrap = document.createElement('div');
+      wrap.className = 'bingo-row-wrap' + (isComplete ? ' row-complete' : '') + (shimmerRowIndex === r ? ' row-shimmer' : '');
+
+      var meta = document.createElement('div');
+      meta.className = 'row-meta';
+      meta.innerHTML = '<span>Fila ' + (r + 1) + '</span>' +
+        (isComplete ? '<span class="row-complete-badge">✨ ¡Línea!</span>' : '<span>3 en fila</span>');
+      wrap.appendChild(meta);
+
+      var rowDiv = document.createElement('div');
+      rowDiv.className = 'bingo-row';
+
+      for (var c = 0; c < cols; c++) {
+        (function (cellIdx) {
+          var song = cardSongs[cellIdx];
+          var isMarked = pState.marked.indexOf(cellIdx) !== -1;
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'song-cell' + (isMarked ? ' marked' : '');
+          btn.setAttribute('aria-pressed', isMarked ? 'true' : 'false');
+          btn.innerHTML =
+            (song.tag ? '<span class="song-tag">' + escapeHtml(song.tag) + '</span>' : '') +
+            '<span class="song-title">' + escapeHtml(song.title) + '</span>' +
+            '<span class="song-artist">' + escapeHtml(song.artist) + '</span>' +
+            '<span class="cell-stamp" aria-hidden="true">✓</span>';
+          btn.addEventListener('click', function () {
+            onToggleSongCell(cellIdx, cardSongs);
+          });
+          rowDiv.appendChild(btn);
+        })(r * cols + c);
+      }
+
+      wrap.appendChild(rowDiv);
+      rowsContainer.appendChild(wrap);
+    }
+
+    if (evaluation.hasBingo || pState.notifiedRows.length > 0) {
+      el('btn-replay-celebration').classList.remove('hidden');
+    }
+  }
+
+  function onToggleSongCell(cellIdx, cardSongs) {
+    if (!appState.player) return;
+    SoundFX.ensureCtx();
+
+    var rows = Number(DATA.GRID_ROWS) || 3;
+    var cols = Number(DATA.GRID_COLS) || 3;
+    var pState = loadPlayerCardState(appState.round, appState.player.id);
+    var prevEval = evaluateBoard(pState.marked, rows, cols);
+
+    var pos = pState.marked.indexOf(cellIdx);
+    var isMarking = pos === -1;
+    if (isMarking) {
+      pState.marked.push(cellIdx);
+    } else {
+      pState.marked.splice(pos, 1);
+    }
+
+    var nextEval = evaluateBoard(pState.marked, rows, cols);
+    SoundFX.playTap(isMarking);
+
+    // Determinar si hay transición a BINGO o nueva LÍNEA horizontal (sin apilar modales)
+    var triggeredType = null;
+    var triggeredRow = null;
+    var shimmerRow = null;
+
+    if (!prevEval.hasBingo && nextEval.hasBingo) {
+      if (!pState.notifiedBingo) {
+        pState.notifiedBingo = true;
+        triggeredType = 'BINGO';
+      }
+      // Marcar filas como notificadas también para evitar alertas duplicadas después
+      pState.notifiedRows = [0, 1, 2].slice(0, rows);
+    } else {
+      for (var i = 0; i < nextEval.completedRows.length; i++) {
+        var rIdx = nextEval.completedRows[i];
+        if (prevEval.completedRows.indexOf(rIdx) === -1 && pState.notifiedRows.indexOf(rIdx) === -1) {
+          pState.notifiedRows.push(rIdx);
+          triggeredType = 'LINEA';
+          triggeredRow = rIdx;
+          shimmerRow = rIdx;
+          break;
+        }
+      }
+    }
+
+    savePlayerCardState(appState.round, appState.player.id, pState);
+    renderPlayerCard(shimmerRow);
+
+    if (triggeredType === 'BINGO') {
+      handlePlayerWin('BINGO', cardSongs, null);
+    } else if (triggeredType === 'LINEA') {
+      var start = triggeredRow * cols;
+      var rowSongs = cardSongs.slice(start, start + cols);
+      handlePlayerWin('LINEA', rowSongs, triggeredRow);
+    }
+  }
+
+  function handlePlayerWin(type, songs, rowIndex) {
+    var isBingo = type === 'BINGO';
+    appState.lastCelebration = { type: type, songs: songs, rowIndex: rowIndex };
+    el('btn-replay-celebration').classList.remove('hidden');
+
+    // Animación + sonido inmediato
+    if (isBingo) {
+      SoundFX.playBingo();
+      FXEngine.playBingo();
+    } else {
+      SoundFX.playLinea();
+      FXEngine.playLinea();
+    }
+
+    var payload = {
+      type: type,
+      round: appState.round,
+      playerId: appState.player.id,
+      playerName: appState.player.name,
+      playerEmoji: appState.player.emoji,
+      rowIndex: rowIndex,
+      songs: songs.map(function (s) {
+        return { id: s.id, title: s.title, artist: s.artist };
+      }),
+      ts: Date.now()
+    };
+
+    var title = isBingo
+      ? 'BINGO de ' + appState.player.name
+      : 'LINEA de ' + appState.player.name;
+    var meta = {
+      title: title,
+      priority: isBingo ? '5' : '4',
+      tags: isBingo ? 'fireworks,trophy,sparkles' : 'sparkles,musical_note'
+    };
+
+    openCelebrationModal(type, songs, rowIndex, 'sending');
+    sendWinNotification(payload, meta);
+  }
+
+  function sendWinNotification(payload, meta) {
+    var statusEl = el('celeb-status');
+    var dBox = el('player-delivery-box');
+    var dText = el('player-delivery-text');
+    var retryBtn = el('btn-retry-notify');
+    var waBtn = el('btn-whatsapp-fallback');
+
+    var waText = (payload.type === 'BINGO' ? '🎆 ¡¡¡HICE BINGO!!!' : '✨ ¡HICE LÍNEA!') +
+      ' — ' + payload.playerName + ' (Ronda ' + payload.round + '): ' +
+      payload.songs.map(function (s) { return s.title; }).join(' · ');
+    var waUrl = 'https://wa.me/?text=' + encodeURIComponent(waText);
+
+    SyncEngine.publish(payload, meta).then(function (result) {
+      dBox.classList.remove('hidden');
+      if (result.ok) {
+        appState.lastFailedNotify = null;
+        if (statusEl) {
+          statusEl.textContent = '✓ Aviso enviado al Admin en vivo';
+          statusEl.style.background = 'var(--mint-bg)';
+          statusEl.style.color = '#bbf7d0';
+        }
+        dBox.className = 'delivery-box ok';
+        dText.textContent = '✓ Último aviso (' + (payload.type === 'BINGO' ? 'BINGO' : 'LÍNEA') + ') enviado al Admin.';
+        retryBtn.classList.add('hidden');
+        waBtn.classList.add('hidden');
+      } else {
+        appState.lastFailedNotify = { payload: payload, meta: meta };
+        if (statusEl) {
+          statusEl.textContent = '⚠️ Sin señal remota — guardamos tu festejo';
+          statusEl.style.background = 'var(--amber-bg)';
+          statusEl.style.color = '#fde68a';
+        }
+        dBox.className = 'delivery-box warn';
+        dText.textContent = '⚠️ No pudimos enviar el aviso al Admin (sin internet).';
+        retryBtn.classList.remove('hidden');
+        waBtn.href = waUrl;
+        waBtn.classList.remove('hidden');
+      }
+    });
+  }
+
+  function openCelebrationModal(type, songs, rowIndex, deliveryState) {
+    var isBingo = type === 'BINGO';
+    var card = el('celebration-card');
+    card.classList.toggle('is-bingo', isBingo);
+
+    el('celeb-emoji').textContent = isBingo ? '🎆' : '✨';
+    el('celeb-title').textContent = isBingo ? '¡¡¡BINGO!!!' : '¡LÍNEA!';
+    el('celeb-sub').textContent = isBingo
+      ? '¡FELICITACIONES ' + (appState.player ? appState.player.name.toUpperCase() : '') + '! Completaste las 9 canciones del cartón.'
+      : '¡Completaste la Fila ' + ((rowIndex || 0) + 1) + ' horizontal!';
+
+    var songsWrap = el('celeb-songs');
+    songsWrap.innerHTML = '';
+    songs.forEach(function (s) {
+      var chip = document.createElement('span');
+      chip.className = 'song-chip played';
+      chip.textContent = s.title;
+      songsWrap.appendChild(chip);
+    });
+
+    var statusEl = el('celeb-status');
+    if (deliveryState === 'sending') {
+      statusEl.textContent = '📡 Avisando al Admin…';
+      statusEl.style.background = 'rgba(245, 200, 96, 0.16)';
+      statusEl.style.color = '#ffe8a3';
+    } else if (deliveryState === 'replay') {
+      statusEl.textContent = '🎉 ¡Seguí celebrando!';
+      statusEl.style.background = 'var(--mint-bg)';
+      statusEl.style.color = '#bbf7d0';
+    }
+
+    el('btn-celeb-more-fx').classList.toggle('hidden', !isBingo);
+    el('celebration-modal').classList.remove('hidden');
+  }
+
+  /* ========================================================================
+   * 9. ADMIN DASHBOARD & BIG SCREEN TV MODE
+   * ======================================================================== */
+
+  function onIncomingSyncEvent(ev) {
+    if (ev.type === 'NEW_ROUND') {
+      var nextRound = Number(ev.round) || 1;
+      if (nextRound > appState.round) {
+        if (appState.view === 'player') {
+          appState.pendingRound = nextRound;
+          renderPlayerCard();
+          showToast('🎉 ¡El Admin inició la Ronda ' + nextRound + '!');
+        } else {
+          appState.round = nextRound;
+          appState.admin.playedSongIds = [];
+          appState.admin.lastDrawnSongId = null;
+          saveAdminState();
+          if (appState.view === 'admin') renderAdmin();
+          if (appState.view === 'welcome') renderWelcome();
+        }
+      }
+      return;
+    }
+
+    if (ev.type === 'LINEA' || ev.type === 'BINGO') {
+      // Guardar evento en el historial del admin (dedup por eventId)
+      var exists = appState.admin.events.some(function (item) {
+        return item.eventId === ev.eventId;
+      });
+      if (!exists) {
+        appState.admin.events.unshift(ev);
+        appState.admin.events.sort(function (a, b) {
+          return (b.ts || 0) - (a.ts || 0);
+        });
+        saveAdminState();
+      }
+
+      // Solo disparar alerta audiovisual si el evento es de la ronda actual y es reciente (< 2 min)
+      var isFresh = (Date.now() - (ev.ts || 0)) < 120000;
+      if (appState.view === 'admin' && isFresh && !exists) {
+        triggerAdminCelebration(ev);
+      }
+      if (appState.view === 'admin') {
+        renderAdmin();
+      }
+    }
+  }
+
+  function triggerAdminCelebration(ev) {
+    var isBingo = ev.type === 'BINGO';
+    SoundFX.playAdminAlert(isBingo);
+    if (isBingo) {
+      FXEngine.playBingo();
+    } else {
+      FXEngine.playLinea();
+    }
+
+    el('admin-live-alert-title').textContent = isBingo
+      ? '🎆 ¡¡¡BINGO de ' + ev.playerName + '!!!'
+      : '✨ ¡LÍNEA de ' + ev.playerName + '!';
+    el('admin-live-alert-desc').textContent = isBingo
+      ? 'Completó las 9 canciones del cartón (Ronda ' + ev.round + ').'
+      : 'Completó la Fila ' + ((Number(ev.rowIndex) || 0) + 1) + ' horizontal (Ronda ' + ev.round + ').';
+    el('admin-live-alert').classList.remove('hidden');
+
+    if (appState.tvMode) {
+      updateTVOverlayWinner(ev);
+    }
+  }
+
+  function updateTVOverlayWinner(ev) {
+    if (!ev) return;
+    var isBingo = ev.type === 'BINGO';
+    el('tv-kicker').textContent = isBingo ? '🎆 ¡¡¡TENEMOS BINGO!!!' : '✨ ¡TENEMOS LÍNEA!';
+    el('tv-main-title').textContent = (ev.playerEmoji ? ev.playerEmoji + ' ' : '') + ev.playerName;
+    el('tv-sub').textContent = isBingo
+      ? '¡Campeón/a de la Ronda ' + ev.round + '! Completadas las 9 canciones.'
+      : 'Completó 3 canciones en fila horizontal (Fila ' + ((Number(ev.rowIndex) || 0) + 1) + ').';
+  }
+
+  function renderAdmin() {
+    el('admin-meta-label').textContent = 'Ronda ' + appState.round + ' · Sala: ' + activeTopic;
+
+    var roundEvents = appState.admin.events.filter(function (e) {
+      return Number(e.round) === appState.round;
+    });
+    var lineas = roundEvents.filter(function (e) { return e.type === 'LINEA'; });
+    var bingos = roundEvents.filter(function (e) { return e.type === 'BINGO'; });
+
+    el('stat-round').textContent = String(appState.round);
+    el('stat-played').textContent = appState.admin.playedSongIds.length + ' / ' + DATA.SONGS.length;
+    el('stat-lineas').textContent = String(lineas.length);
+    el('stat-bingos').textContent = String(bingos.length);
+    el('dj-progress-pill').textContent = appState.admin.playedSongIds.length + ' / ' + DATA.SONGS.length;
+
+    // Spotlights (orden cronológico ascendente para detectar primero/a)
+    var firstLinea = lineas.slice().reverse()[0];
+    var firstBingo = bingos.slice().reverse()[0];
+
+    if (firstLinea) {
+      el('spotlight-linea-name').textContent = (firstLinea.playerEmoji || '✨') + ' ' + firstLinea.playerName;
+      el('spotlight-linea-meta').textContent = 'Fila ' + ((Number(firstLinea.rowIndex) || 0) + 1) + ' · ' + formatTime(firstLinea.ts);
+    } else {
+      el('spotlight-linea-name').textContent = 'Esperando ganadora/o…';
+      el('spotlight-linea-meta').textContent = 'Todavía nadie completó 3 en fila horizontal.';
+    }
+
+    if (firstBingo) {
+      el('spotlight-bingo-name').textContent = (firstBingo.playerEmoji || '🎆') + ' ' + firstBingo.playerName;
+      el('spotlight-bingo-meta').textContent = 'Cartón lleno · ' + formatTime(firstBingo.ts);
+    } else {
+      el('spotlight-bingo-name').textContent = 'Esperando campeón/a…';
+      el('spotlight-bingo-meta').textContent = 'Todavía nadie completó las 9 canciones.';
+    }
+
+    // TV footer stats
+    el('tv-stat-played').textContent = 'Canciones sonadas: ' + appState.admin.playedSongIds.length + '/' + DATA.SONGS.length;
+    el('tv-stat-lineas').textContent = 'Líneas: ' + lineas.length;
+    el('tv-stat-bingos').textContent = 'Bingos: ' + bingos.length;
+
+    renderAdminFeed(roundEvents);
+    renderDJList();
+    renderAdminPlayers();
+  }
+
+  function renderAdminFeed(roundEvents) {
+    var feed = el('admin-feed');
+    if (!roundEvents.length) {
+      feed.innerHTML = '<div class="feed-empty">Todavía no llegaron avisos en esta ronda.<br />Cuando alguien haga Línea o Bingo, va a aparecer acá al instante.</div>';
+      return;
+    }
+
+    var playedSet = new Set(appState.admin.playedSongIds);
+    feed.innerHTML = '';
+
+    roundEvents.forEach(function (ev) {
+      var isBingo = ev.type === 'BINGO';
+      var isVerified = appState.admin.verifiedIds.indexOf(ev.eventId) !== -1;
+      var isDismissed = appState.admin.dismissedIds.indexOf(ev.eventId) !== -1;
+
+      var item = document.createElement('div');
+      item.className = 'feed-item' +
+        (isBingo ? ' bingo' : '') +
+        (isVerified ? ' verified' : '') +
+        (isDismissed ? ' dismissed' : '');
+
+      var songs = Array.isArray(ev.songs) ? ev.songs : [];
+      var matchCount = 0;
+      var chipsHtml = songs.map(function (s) {
+        var ok = playedSet.has(s.id);
+        if (ok) matchCount++;
+        return '<span class="song-chip ' + (ok ? 'played' : 'missing') + '">' +
+          (ok ? '✓ ' : '· ') + escapeHtml(s.title) + '</span>';
+      }).join('');
+
+      var checkText = songs.length
+        ? matchCount + '/' + songs.length + ' confirmadas en DJ'
+        : '';
+
+      item.innerHTML =
+        '<div class="feed-head">' +
+          '<div class="feed-title">' + (isBingo ? '🎆 BINGO · ' : '✨ LÍNEA · ') +
+            escapeHtml((ev.playerEmoji || '') + ' ' + ev.playerName) + '</div>' +
+          '<div class="feed-time">' + escapeHtml(formatTime(ev.ts)) + '</div>' +
+        '</div>' +
+        (ev.type === 'LINEA' ? '<div style="font-size:0.78rem;color:var(--gold-bright);margin-top:3px;">Fila ' + ((Number(ev.rowIndex) || 0) + 1) + ' horizontal</div>' : '') +
+        '<div class="feed-songs">' + chipsHtml + '</div>' +
+        '<div class="feed-actions">' +
+          '<span style="font-size:0.78rem;color:var(--text-muted);">' + escapeHtml(checkText) + '</span>' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+            '<button type="button" class="btn btn-mint btn-sm" data-act="verify">' + (isVerified ? '✓ Verificado' : 'Confirmar') + '</button>' +
+            '<button type="button" class="btn btn-gold btn-sm" data-act="fx">🎆</button>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-act="dismiss">' + (isDismissed ? 'Restaurar' : 'Descartar') + '</button>' +
+          '</div>' +
+        '</div>';
+
+      item.querySelector('[data-act="verify"]').addEventListener('click', function () {
+        var idx = appState.admin.verifiedIds.indexOf(ev.eventId);
+        if (idx === -1) appState.admin.verifiedIds.push(ev.eventId);
+        else appState.admin.verifiedIds.splice(idx, 1);
+        saveAdminState();
+        renderAdmin();
+      });
+
+      item.querySelector('[data-act="fx"]').addEventListener('click', function () {
+        triggerAdminCelebration(ev);
+      });
+
+      item.querySelector('[data-act="dismiss"]').addEventListener('click', function () {
+        var idx = appState.admin.dismissedIds.indexOf(ev.eventId);
+        if (idx === -1) appState.admin.dismissedIds.push(ev.eventId);
+        else appState.admin.dismissedIds.splice(idx, 1);
+        saveAdminState();
+        renderAdmin();
+      });
+
+      feed.appendChild(item);
+    });
+  }
+
+  function renderDJList() {
+    var lastSong = appState.admin.lastDrawnSongId ? findSongById(appState.admin.lastDrawnSongId) : null;
+    if (lastSong) {
+      el('drawer-song-title').textContent = lastSong.title;
+      el('drawer-song-artist').textContent = lastSong.artist + (lastSong.tag ? ' · ' + lastSong.tag : '');
+    } else {
+      el('drawer-song-title').textContent = 'Tocá para sortear';
+      el('drawer-song-artist').textContent = '—';
+    }
+
+    var query = (el('dj-search-input').value || '').toLowerCase().trim();
+    var list = el('dj-song-list');
+    list.innerHTML = '';
+
+    DATA.SONGS.forEach(function (song) {
+      if (query) {
+        var hay = (song.title + ' ' + song.artist + ' ' + (song.tag || '')).toLowerCase();
+        if (hay.indexOf(query) === -1) return;
+      }
+      var isPlayed = appState.admin.playedSongIds.indexOf(song.id) !== -1;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'dj-item' + (isPlayed ? ' played' : '');
+      btn.innerHTML =
+        '<div class="dj-item-main">' +
+          '<div class="dj-item-title">' + escapeHtml(song.title) + '</div>' +
+          '<div class="dj-item-artist">' + escapeHtml(song.artist) + (song.tag ? ' · ' + escapeHtml(song.tag) : '') + '</div>' +
+        '</div>' +
+        '<span class="dj-check">' + (isPlayed ? '✓' : '') + '</span>';
+      btn.addEventListener('click', function () {
+        var idx = appState.admin.playedSongIds.indexOf(song.id);
+        if (idx === -1) {
+          appState.admin.playedSongIds.push(song.id);
+          appState.admin.lastDrawnSongId = song.id;
+          SoundFX.playTap(true);
+        } else {
+          appState.admin.playedSongIds.splice(idx, 1);
+          SoundFX.playTap(false);
+        }
+        saveAdminState();
+        renderAdmin();
+      });
+      list.appendChild(btn);
+    });
+  }
+
+  function drawRandomSong() {
+    var remaining = DATA.SONGS.filter(function (s) {
+      return appState.admin.playedSongIds.indexOf(s.id) === -1;
+    });
+    if (!remaining.length) {
+      showToast('¡Ya sonaron todas las canciones!');
+      return;
+    }
+    var pick = remaining[Math.floor(Math.random() * remaining.length)];
+    appState.admin.playedSongIds.push(pick.id);
+    appState.admin.lastDrawnSongId = pick.id;
+    SoundFX.playDrawTick();
+    saveAdminState();
+    renderAdmin();
+    showToast('🎶 Sorteada: ' + pick.title);
+  }
+
+  function renderAdminPlayers() {
+    var grid = el('admin-player-grid');
+    grid.innerHTML = '';
+    DATA.PLAYERS.forEach(function (player) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'admin-player-chip';
+      btn.innerHTML = '<span>' + escapeHtml(player.emoji + ' ' + player.name) + '</span><span style="color:var(--gold-bright);">Ver →</span>';
+      btn.addEventListener('click', function () {
+        openInspectorModal(player);
+      });
+      grid.appendChild(btn);
+    });
+  }
+
+  function openInspectorModal(player) {
+    var cardSongs = generateCard(appState.round, player.id, DATA);
+    var playedSet = new Set(appState.admin.playedSongIds);
+    el('inspector-title').textContent = player.emoji + ' Cartón de ' + player.name;
+    el('inspector-sub').textContent = 'Ronda ' + appState.round + ' · En verde las canciones marcadas en el DJ.';
+
+    var grid = el('inspector-grid');
+    grid.innerHTML = '';
+    cardSongs.forEach(function (song, idx) {
+      var ok = playedSet.has(song.id);
+      var cell = document.createElement('div');
+      cell.className = 'inspector-cell' + (ok ? ' played' : '');
+      cell.innerHTML =
+        '<div style="font-size:0.65rem;color:var(--text-muted);margin-bottom:3px;">Fila ' + (Math.floor(idx / 3) + 1) + '</div>' +
+        '<div class="inspector-cell-title">' + escapeHtml(song.title) + '</div>' +
+        '<div class="inspector-cell-artist">' + escapeHtml(song.artist) + '</div>';
+      grid.appendChild(cell);
+    });
+
+    el('inspector-open-link').href = buildShareUrl({ u: player.id });
+    el('inspector-modal').classList.remove('hidden');
+  }
+
+  function openShareModal() {
+    el('share-player-url').value = buildShareUrl();
+    el('share-admin-url').value = buildShareUrl({ admin: '1' });
+    el('share-topic-value').value = activeTopic;
+    el('share-modal').classList.remove('hidden');
+  }
+
+  function copyInputValue(inputId) {
+    var input = el(inputId);
+    if (!input) return;
+    var val = input.value;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(val).then(function () {
+        showToast('✓ Link copiado');
+      }).catch(function () {
+        input.select();
+        document.execCommand('copy');
+        showToast('✓ Link copiado');
+      });
+    } else {
+      input.select();
+      document.execCommand('copy');
+      showToast('✓ Link copiado');
+    }
+  }
+
+  function requestAdminAccess() {
+    if (appState.isAdminUnlocked || params.get('admin') === '1') {
+      appState.isAdminUnlocked = true;
+      setView('admin');
+      return;
+    }
+    el('pin-input').value = '';
+    el('pin-error').classList.add('hidden');
+    el('pin-modal').classList.remove('hidden');
+    setTimeout(function () {
+      el('pin-input').focus();
+    }, 60);
+  }
+
+  /* ========================================================================
+   * 10. EVENT WIRING & BOOTSTRAP
+   * ======================================================================== */
+
+  function bindEvents() {
+    // Welcome custom player
+    el('custom-player-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var name = (el('custom-player-input').value || '').trim();
+      if (!name) return;
+      selectPlayer({ id: slugify(name), name: name, emoji: '🎤' });
+      el('custom-player-input').value = '';
+    });
+
+    el('btn-open-admin').addEventListener('click', requestAdminAccess);
+    el('btn-player-admin').addEventListener('click', requestAdminAccess);
+
+    // Player topbar
+    el('btn-back-welcome').addEventListener('click', function () {
+      setView('welcome');
+    });
+
+    el('btn-player-sound').addEventListener('click', function () {
+      SoundFX.toggleMute();
+      updateSoundButtons();
+    });
+
+    el('btn-accept-new-round').addEventListener('click', function () {
+      if (appState.pendingRound && appState.pendingRound > appState.round) {
+        appState.round = appState.pendingRound;
+        appState.pendingRound = null;
+        saveAdminState();
+        el('player-delivery-box').classList.add('hidden');
+        el('btn-replay-celebration').classList.add('hidden');
+        renderPlayerCard();
+        showToast('🎉 Cartón actualizado para la Ronda ' + appState.round);
+      }
+    });
+
+    el('btn-clear-marks').addEventListener('click', function () {
+      if (!appState.player) return;
+      if (!confirm('¿Limpiar todas las marcas de tu cartón actual?')) return;
+      savePlayerCardState(appState.round, appState.player.id, {
+        marked: [],
+        notifiedRows: [],
+        notifiedBingo: false
+      });
+      el('btn-replay-celebration').classList.add('hidden');
+      renderPlayerCard();
+    });
+
+    el('btn-replay-celebration').addEventListener('click', function () {
+      if (!appState.lastCelebration) {
+        if (!appState.player) return;
+        var pState = loadPlayerCardState(appState.round, appState.player.id);
+        var cardSongs = generateCard(appState.round, appState.player.id, DATA);
+        var ev = evaluateBoard(pState.marked, DATA.GRID_ROWS, DATA.GRID_COLS);
+        if (ev.hasBingo) {
+          appState.lastCelebration = { type: 'BINGO', songs: cardSongs, rowIndex: null };
+        } else if (ev.completedRows.length > 0) {
+          var r = ev.completedRows[0];
+          appState.lastCelebration = { type: 'LINEA', songs: cardSongs.slice(r * 3, r * 3 + 3), rowIndex: r };
+        } else {
+          return;
+        }
+      }
+      var c = appState.lastCelebration;
+      if (c.type === 'BINGO') {
+        SoundFX.playBingo();
+        FXEngine.playBingo();
+      } else {
+        SoundFX.playLinea();
+        FXEngine.playLinea();
+      }
+      openCelebrationModal(c.type, c.songs, c.rowIndex, 'replay');
+    });
+
+    el('btn-retry-notify').addEventListener('click', function () {
+      if (appState.lastFailedNotify) {
+        sendWinNotification(appState.lastFailedNotify.payload, appState.lastFailedNotify.meta);
+      }
+    });
+
+    // Celebration modal
+    el('btn-celeb-close').addEventListener('click', function () {
+      el('celebration-modal').classList.add('hidden');
+    });
+    el('btn-celeb-more-fx').addEventListener('click', function () {
+      SoundFX.playBingo();
+      FXEngine.playBingo();
+    });
+
+    // PIN modal
+    el('btn-pin-close').addEventListener('click', function () {
+      el('pin-modal').classList.add('hidden');
+    });
+    el('pin-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var entered = (el('pin-input').value || '').trim();
+      if (entered === String(DATA.ADMIN_PIN)) {
+        appState.isAdminUnlocked = true;
+        el('pin-modal').classList.add('hidden');
+        setView('admin');
+      } else {
+        el('pin-error').classList.remove('hidden');
+      }
+    });
+
+    // Admin topbar & actions
+    el('btn-admin-back').addEventListener('click', function () {
+      setView('welcome');
+    });
+    el('btn-admin-sound').addEventListener('click', function () {
+      SoundFX.toggleMute();
+      updateSoundButtons();
+    });
+    el('btn-admin-share').addEventListener('click', openShareModal);
+
+    el('btn-admin-tv').addEventListener('click', function () {
+      appState.tvMode = true;
+      el('tv-kicker').textContent = 'Ronda ' + appState.round + ' · En vivo';
+      el('tv-overlay').classList.remove('hidden');
+      renderAdmin();
+    });
+    el('btn-tv-close').addEventListener('click', function () {
+      appState.tvMode = false;
+      el('tv-overlay').classList.add('hidden');
+    });
+    el('btn-tv-fireworks').addEventListener('click', function () {
+      SoundFX.playBingo();
+      FXEngine.playBingo();
+    });
+
+    el('btn-admin-alert-fireworks').addEventListener('click', function () {
+      SoundFX.playBingo();
+      FXEngine.playBingo();
+    });
+    el('btn-admin-alert-dismiss').addEventListener('click', function () {
+      el('admin-live-alert').classList.add('hidden');
+    });
+
+    el('btn-test-linea').addEventListener('click', function () {
+      var sampleSongs = DATA.SONGS.slice(0, 3).map(function (s) {
+        return { id: s.id, title: s.title, artist: s.artist };
+      });
+      var ev = {
+        eventId: makeEventId('LINEA', appState.round, 'prueba', 0),
+        type: 'LINEA',
+        round: appState.round,
+        playerId: 'prueba',
+        playerName: 'Prueba',
+        playerEmoji: '✨',
+        rowIndex: 0,
+        songs: sampleSongs,
+        ts: Date.now()
+      };
+      onIncomingSyncEvent(ev);
+    });
+
+    el('btn-test-bingo').addEventListener('click', function () {
+      var sampleSongs = DATA.SONGS.slice(0, 9).map(function (s) {
+        return { id: s.id, title: s.title, artist: s.artist };
+      });
+      var ev = {
+        eventId: makeEventId('BINGO', appState.round, 'prueba', 'all'),
+        type: 'BINGO',
+        round: appState.round,
+        playerId: 'prueba',
+        playerName: 'Prueba',
+        playerEmoji: '🎆',
+        rowIndex: null,
+        songs: sampleSongs,
+        ts: Date.now()
+      };
+      onIncomingSyncEvent(ev);
+    });
+
+    el('btn-admin-refresh').addEventListener('click', function () {
+      SyncEngine.pollOnce().then(function () {
+        showToast('✓ Avisos actualizados');
+      });
+    });
+
+    el('btn-clear-feed').addEventListener('click', function () {
+      if (!confirm('¿Limpiar la lista de avisos guardados en el panel?')) return;
+      appState.admin.events = [];
+      appState.admin.verifiedIds = [];
+      appState.admin.dismissedIds = [];
+      saveAdminState();
+      el('admin-live-alert').classList.add('hidden');
+      renderAdmin();
+    });
+
+    el('btn-new-round').addEventListener('click', function () {
+      var nextRound = appState.round + 1;
+      if (!confirm('¿Iniciar la Ronda ' + nextRound + '? Se generarán cartones nuevos para todos los invitados.')) return;
+      appState.round = nextRound;
+      appState.admin.playedSongIds = [];
+      appState.admin.lastDrawnSongId = null;
+      saveAdminState();
+      el('admin-live-alert').classList.add('hidden');
+      SyncEngine.publish({
+        type: 'NEW_ROUND',
+        round: nextRound,
+        ts: Date.now()
+      }, {
+        title: 'Nueva Ronda ' + nextRound,
+        priority: '3',
+        tags: 'repeat'
+      });
+      renderAdmin();
+      showToast('🎉 Ronda ' + nextRound + ' iniciada y avisada en vivo');
+    });
+
+    el('btn-draw-song').addEventListener('click', drawRandomSong);
+    el('btn-reset-songs').addEventListener('click', function () {
+      if (!confirm('¿Desmarcar todas las canciones sonadas del DJ?')) return;
+      appState.admin.playedSongIds = [];
+      appState.admin.lastDrawnSongId = null;
+      saveAdminState();
+      renderAdmin();
+    });
+    el('dj-search-input').addEventListener('input', renderDJList);
+
+    // Inspector modal
+    el('btn-inspector-close').addEventListener('click', function () {
+      el('inspector-modal').classList.add('hidden');
+    });
+    el('btn-inspector-done').addEventListener('click', function () {
+      el('inspector-modal').classList.add('hidden');
+    });
+
+    // Share modal
+    el('btn-share-close').addEventListener('click', function () {
+      el('share-modal').classList.add('hidden');
+    });
+    el('btn-share-done').addEventListener('click', function () {
+      el('share-modal').classList.add('hidden');
+    });
+    el('btn-copy-player-url').addEventListener('click', function () {
+      copyInputValue('share-player-url');
+    });
+    el('btn-copy-admin-url').addEventListener('click', function () {
+      copyInputValue('share-admin-url');
+    });
+  }
+
+  function bootstrap() {
+    loadAdminState();
+    SoundFX.loadPref();
+    updateSoundButtons();
+    FXEngine.init();
+    bindEvents();
+
+    SyncEngine.init(activeTopic, onIncomingSyncEvent, updateSyncBadges);
+
+    // Rutas directas por query param (?admin=1 o ?u=nombre)
+    if (params.get('admin') === '1') {
+      appState.isAdminUnlocked = true;
+      setView('admin');
+      return;
+    }
+
+    var userParam = params.get('u');
+    if (userParam) {
+      var targetId = slugify(userParam);
+      var found = null;
+      for (var i = 0; i < DATA.PLAYERS.length; i++) {
+        if (slugify(DATA.PLAYERS[i].id) === targetId || slugify(DATA.PLAYERS[i].name) === targetId) {
+          found = DATA.PLAYERS[i];
+          break;
+        }
+      }
+      if (found) {
+        selectPlayer(found);
+        return;
+      }
+      selectPlayer({ id: targetId, name: userParam, emoji: '🎤' });
+      return;
+    }
+
+    setView('welcome');
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootstrap);
+  } else {
+    bootstrap();
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
