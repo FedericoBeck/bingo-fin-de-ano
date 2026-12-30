@@ -45,22 +45,25 @@
     PUBLIC_URL: 'https://federicobeck.github.io/bingo-fin-de-ano/',
 
     // ========================================================================
-    // INVITADOS (lista de ejemplo — reemplazar por los nombres reales)
-    // Cada invitado necesita un `id` único, `name` y un `emoji`.
+    // INVITADOS (16 participantes confirmados)
     // ========================================================================
     PLAYERS: [
-      { id: 'federico', name: 'Federico', emoji: '👑' },
-      { id: 'maite', name: 'Maite', emoji: '✨' },
-      { id: 'sofia', name: 'Sofía', emoji: '🥂' },
-      { id: 'lucas', name: 'Lucas', emoji: '🎸' },
-      { id: 'martina', name: 'Martina', emoji: '💃' },
-      { id: 'mateo', name: 'Mateo', emoji: '🥁' },
-      { id: 'valentina', name: 'Valentina', emoji: '🎤' },
-      { id: 'julian', name: 'Julián', emoji: '🕺' },
-      { id: 'camila', name: 'Camila', emoji: '🌟' },
-      { id: 'tomas', name: 'Tomás', emoji: '🎺' },
-      { id: 'lucia', name: 'Lucía', emoji: '🎶' },
-      { id: 'nicolas', name: 'Nicolás', emoji: '🍾' }
+      { id: 'tania', name: 'Tania', emoji: '✨' },
+      { id: 'manu', name: 'Manu', emoji: '🎸' },
+      { id: 'marisol', name: 'Marisol', emoji: '🥂' },
+      { id: 'cabecita', name: 'Cabecita', emoji: '🎉' },
+      { id: 'rulo', name: 'Rulo', emoji: '🥁' },
+      { id: 'flor', name: 'Flor', emoji: '🌸' },
+      { id: 'nico-s', name: 'Nico S', emoji: '🍾' },
+      { id: 'feli', name: 'Feli', emoji: '🌟' },
+      { id: 'ariel', name: 'Ariel', emoji: '🎷' },
+      { id: 'isabel', name: 'Isabel', emoji: '💫' },
+      { id: 'ale', name: 'Ale', emoji: '🎶' },
+      { id: 'angi', name: 'Angi', emoji: '💃' },
+      { id: 'nico-b', name: 'Nico B', emoji: '🎺' },
+      { id: 'ale-p', name: 'Ale P', emoji: '🎤' },
+      { id: 'carla', name: 'Carla', emoji: '🪩' },
+      { id: 'claudia', name: 'Claudia', emoji: '🎆' }
     ],
 
     // ========================================================================
