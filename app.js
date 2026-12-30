@@ -360,9 +360,81 @@
     parseMqttPackets: parseMqttPackets
   };
 
+  function formatRank(rank) {
+    var n = Math.max(1, Number(rank) || 1);
+    var medal = n === 1 ? '🥇' : (n === 2 ? '🥈' : (n === 3 ? '🥉' : '🏅'));
+    var short = n + '.º';
+    return {
+      medal: medal,
+      short: short,
+      label: short + ' Ganador/a'
+    };
+  }
+
+  /**
+   * Calcula el ranking cronológico ordenado (1.º, 2.º, 3.º...) por ronda.
+   * - Excluye eventos descartados (`dismissedIds`).
+   * - Deduplica por `playerId` en cada podio: la primera Línea/Bingo válida
+   *   del jugador fija su puesto; líneas secundarias quedan marcadas `isSecondary: true`.
+   */
+  function computeRankings(events, round, dismissedIds) {
+    var targetRound = Number(round);
+    var dismissedSet = new Set(Array.isArray(dismissedIds) ? dismissedIds : []);
+    var filtered = (Array.isArray(events) ? events : []).filter(function (e) {
+      return e &&
+        (e.type === 'LINEA' || e.type === 'BINGO') &&
+        Number(e.round) === targetRound &&
+        !dismissedSet.has(e.eventId);
+    });
+
+    filtered.sort(function (a, b) {
+      var dt = (Number(a.ts) || 0) - (Number(b.ts) || 0);
+      if (dt !== 0) return dt;
+      return String(a.eventId || '').localeCompare(String(b.eventId || ''));
+    });
+
+    var lineaWinners = [];
+    var bingoWinners = [];
+    var seenLinea = new Set();
+    var seenBingo = new Set();
+    var rankByEventId = {};
+
+    for (var i = 0; i < filtered.length; i++) {
+      var ev = filtered[i];
+      var pKey = slugify(ev.playerId || ev.playerName || ev.eventId);
+      if (ev.type === 'LINEA') {
+        if (!seenLinea.has(pKey)) {
+          seenLinea.add(pKey);
+          var lRank = lineaWinners.length + 1;
+          lineaWinners.push({ rank: lRank, event: ev });
+          rankByEventId[ev.eventId] = { rank: lRank, type: 'LINEA', isSecondary: false };
+        } else {
+          rankByEventId[ev.eventId] = { rank: null, type: 'LINEA', isSecondary: true };
+        }
+      } else if (ev.type === 'BINGO') {
+        if (!seenBingo.has(pKey)) {
+          seenBingo.add(pKey);
+          var bRank = bingoWinners.length + 1;
+          bingoWinners.push({ rank: bRank, event: ev });
+          rankByEventId[ev.eventId] = { rank: bRank, type: 'BINGO', isSecondary: false };
+        } else {
+          rankByEventId[ev.eventId] = { rank: null, type: 'BINGO', isSecondary: true };
+        }
+      }
+    }
+
+    return {
+      lineaWinners: lineaWinners,
+      bingoWinners: bingoWinners,
+      rankByEventId: rankByEventId
+    };
+  }
+
   var BingoEngine = {
     generateCard: generateCard,
     evaluateBoard: evaluateBoard,
+    formatRank: formatRank,
+    computeRankings: computeRankings,
     hashFNV1a: hashFNV1a,
     createMulberry32: createMulberry32,
     slugify: slugify,
@@ -1455,6 +1527,36 @@
    * 8. PLAYER BINGO CARD VIEW
    * ======================================================================== */
 
+  function renderPlayerRankPill() {
+    var pill = el('player-rank-pill');
+    if (!pill) return;
+    if (!appState.player) {
+      pill.classList.add('hidden');
+      return;
+    }
+    var rankings = computeRankings(appState.admin.events, appState.round, appState.admin.dismissedIds);
+    var myId = slugify(appState.player.id || appState.player.name);
+    var bingoEntry = rankings.bingoWinners.find(function (w) {
+      return slugify(w.event.playerId || w.event.playerName) === myId;
+    });
+    if (bingoEntry) {
+      var bf = formatRank(bingoEntry.rank);
+      pill.textContent = bf.medal + ' ' + bf.short + ' en Bingo';
+      pill.classList.remove('hidden');
+      return;
+    }
+    var lineaEntry = rankings.lineaWinners.find(function (w) {
+      return slugify(w.event.playerId || w.event.playerName) === myId;
+    });
+    if (lineaEntry) {
+      var lf = formatRank(lineaEntry.rank);
+      pill.textContent = lf.medal + ' ' + lf.short + ' en Línea';
+      pill.classList.remove('hidden');
+      return;
+    }
+    pill.classList.add('hidden');
+  }
+
   function renderPlayerCard(shimmerRowIndex) {
     if (!appState.player) {
       setView('welcome');
@@ -1477,6 +1579,7 @@
     el('player-lines-pill').textContent = evaluation.completedRows.length + ' / ' + rows + ' líneas';
     el('player-bingo-pill').classList.toggle('hidden', !evaluation.hasBingo);
     el('bingo-card-frame').classList.toggle('is-bingo', evaluation.hasBingo);
+    renderPlayerRankPill();
 
     // Banner de nueva ronda si llegó evento del admin
     var banner = el('round-update-banner');
@@ -1755,12 +1858,22 @@
       }
       if (appState.view === 'admin') {
         renderAdmin();
+      } else if (appState.view === 'player') {
+        renderPlayerRankPill();
       }
     }
   }
 
+  function getEventRankInfo(ev) {
+    if (!ev) return null;
+    var rankings = computeRankings(appState.admin.events, appState.round, appState.admin.dismissedIds);
+    return rankings.rankByEventId[ev.eventId] || null;
+  }
+
   function triggerAdminCelebration(ev) {
     var isBingo = ev.type === 'BINGO';
+    var rankInfo = getEventRankInfo(ev);
+    var rFmt = (rankInfo && rankInfo.rank) ? formatRank(rankInfo.rank) : null;
     SoundFX.playAdminAlert(isBingo);
     if (isBingo) {
       FXEngine.playBingo();
@@ -1768,27 +1881,90 @@
       FXEngine.playLinea();
     }
 
+    var prefix = rFmt ? (rFmt.medal + ' ' + rFmt.short + ' ') : '';
     el('admin-live-alert-title').textContent = isBingo
-      ? '🎆 ¡¡¡BINGO de ' + ev.playerName + '!!!'
-      : '✨ ¡LÍNEA de ' + ev.playerName + '!';
+      ? '🎆 ' + prefix + 'BINGO de ' + ev.playerName + '!'
+      : '✨ ' + prefix + 'LÍNEA de ' + ev.playerName + '!';
     el('admin-live-alert-desc').textContent = isBingo
-      ? 'Completó las 9 canciones del cartón (Ronda ' + ev.round + ').'
-      : 'Completó la Fila ' + ((Number(ev.rowIndex) || 0) + 1) + ' horizontal (Ronda ' + ev.round + ').';
+      ? (rFmt ? rFmt.label + ' · ' : '') + 'Completó las 9 canciones del cartón (Ronda ' + ev.round + ').'
+      : (rFmt ? rFmt.label + ' · ' : '') + 'Completó la Fila ' + ((Number(ev.rowIndex) || 0) + 1) + ' horizontal (Ronda ' + ev.round + ').';
     el('admin-live-alert').classList.remove('hidden');
 
     if (appState.tvMode) {
-      updateTVOverlayWinner(ev);
+      updateTVOverlayWinner(ev, rankInfo);
     }
   }
 
-  function updateTVOverlayWinner(ev) {
+  function updateTVOverlayWinner(ev, rankInfoOpt) {
     if (!ev) return;
     var isBingo = ev.type === 'BINGO';
-    el('tv-kicker').textContent = isBingo ? '🎆 ¡¡¡TENEMOS BINGO!!!' : '✨ ¡TENEMOS LÍNEA!';
+    var rankInfo = rankInfoOpt !== undefined ? rankInfoOpt : getEventRankInfo(ev);
+    var rFmt = (rankInfo && rankInfo.rank) ? formatRank(rankInfo.rank) : null;
+    el('tv-kicker').textContent = rFmt
+      ? (rFmt.medal + ' ' + rFmt.short + ' EN HACER ' + (isBingo ? 'BINGO' : 'LÍNEA'))
+      : (isBingo ? '🎆 ¡¡¡TENEMOS BINGO!!!' : '✨ ¡TENEMOS LÍNEA!');
     el('tv-main-title').textContent = (ev.playerEmoji ? ev.playerEmoji + ' ' : '') + ev.playerName;
     el('tv-sub').textContent = isBingo
-      ? '¡Campeón/a de la Ronda ' + ev.round + '! Completadas las 9 canciones.'
-      : 'Completó 3 canciones en fila horizontal (Fila ' + ((Number(ev.rowIndex) || 0) + 1) + ').';
+      ? (rFmt ? rFmt.short + ' lugar · ' : '') + 'Ronda ' + ev.round + ' · Completadas las 9 canciones.'
+      : (rFmt ? rFmt.short + ' lugar · ' : '') + 'Completó 3 canciones en fila horizontal (Fila ' + ((Number(ev.rowIndex) || 0) + 1) + ').';
+  }
+
+  function renderRankingList(containerId, winners, type) {
+    var container = el(containerId);
+    if (!container) return;
+    if (!winners.length) {
+      container.innerHTML = '<div class="ranking-empty">' +
+        (type === 'BINGO'
+          ? 'Todavía nadie completó las 9 canciones.'
+          : 'Todavía nadie completó 3 en fila horizontal.') +
+        '</div>';
+      return;
+    }
+
+    var verifiedSet = new Set(appState.admin.verifiedIds);
+    container.innerHTML = '';
+
+    winners.forEach(function (entry) {
+      var fmt = formatRank(entry.rank);
+      var ev = entry.event;
+      var isVerified = verifiedSet.has(ev.eventId);
+      var row = document.createElement('div');
+      row.className = 'ranking-row' + (entry.rank <= 3 ? ' rank-' + entry.rank : '');
+      var detail = type === 'LINEA'
+        ? 'Fila ' + ((Number(ev.rowIndex) || 0) + 1) + ' · ' + formatTime(ev.ts)
+        : 'Cartón lleno · ' + formatTime(ev.ts);
+      row.innerHTML =
+        '<div class="ranking-pos">' + fmt.medal + ' ' + fmt.short + '</div>' +
+        '<div class="ranking-info">' +
+          '<div class="ranking-name">' + escapeHtml((ev.playerEmoji || '') + ' ' + ev.playerName) + '</div>' +
+          '<div class="ranking-meta">' + escapeHtml(detail) + '</div>' +
+        '</div>' +
+        (isVerified ? '<span class="ranking-verified">✓ OK</span>' : '');
+      container.appendChild(row);
+    });
+  }
+
+  function renderTVPodium(rankings) {
+    var container = el('tv-podium');
+    if (!container) return;
+    function buildCol(title, winners) {
+      if (!winners.length) {
+        return '<div class="tv-podium-col"><div class="tv-podium-title">' + title + '</div>' +
+          '<div class="tv-podium-empty">Esperando ganador/a…</div></div>';
+      }
+      var rowsHtml = winners.slice(0, 6).map(function (entry) {
+        var fmt = formatRank(entry.rank);
+        var ev = entry.event;
+        return '<div class="ranking-row' + (entry.rank <= 3 ? ' rank-' + entry.rank : '') + '" style="margin-bottom:6px;">' +
+          '<div class="ranking-pos">' + fmt.medal + ' ' + fmt.short + '</div>' +
+          '<div class="ranking-name">' + escapeHtml((ev.playerEmoji || '') + ' ' + ev.playerName) + '</div>' +
+        '</div>';
+      }).join('');
+      return '<div class="tv-podium-col"><div class="tv-podium-title">' + title + '</div>' + rowsHtml + '</div>';
+    }
+    container.innerHTML =
+      buildCol('✨ Podio de Línea', rankings.lineaWinners) +
+      buildCol('🎆 Podio de Bingo', rankings.bingoWinners);
   }
 
   function renderAdmin() {
@@ -1797,6 +1973,7 @@
     var roundEvents = appState.admin.events.filter(function (e) {
       return Number(e.round) === appState.round;
     });
+    var rankings = computeRankings(appState.admin.events, appState.round, appState.admin.dismissedIds);
     var lineas = roundEvents.filter(function (e) { return e.type === 'LINEA'; });
     var bingos = roundEvents.filter(function (e) { return e.type === 'BINGO'; });
 
@@ -1806,37 +1983,23 @@
     el('stat-bingos').textContent = String(bingos.length);
     el('dj-progress-pill').textContent = appState.admin.playedSongIds.length + ' / ' + DATA.SONGS.length;
 
-    // Spotlights (orden cronológico ascendente para detectar primero/a)
-    var firstLinea = lineas.slice().reverse()[0];
-    var firstBingo = bingos.slice().reverse()[0];
-
-    if (firstLinea) {
-      el('spotlight-linea-name').textContent = (firstLinea.playerEmoji || '✨') + ' ' + firstLinea.playerName;
-      el('spotlight-linea-meta').textContent = 'Fila ' + ((Number(firstLinea.rowIndex) || 0) + 1) + ' · ' + formatTime(firstLinea.ts);
-    } else {
-      el('spotlight-linea-name').textContent = 'Esperando ganadora/o…';
-      el('spotlight-linea-meta').textContent = 'Todavía nadie completó 3 en fila horizontal.';
-    }
-
-    if (firstBingo) {
-      el('spotlight-bingo-name').textContent = (firstBingo.playerEmoji || '🎆') + ' ' + firstBingo.playerName;
-      el('spotlight-bingo-meta').textContent = 'Cartón lleno · ' + formatTime(firstBingo.ts);
-    } else {
-      el('spotlight-bingo-name').textContent = 'Esperando campeón/a…';
-      el('spotlight-bingo-meta').textContent = 'Todavía nadie completó las 9 canciones.';
-    }
+    el('ranking-linea-count').textContent = String(rankings.lineaWinners.length);
+    el('ranking-bingo-count').textContent = String(rankings.bingoWinners.length);
+    renderRankingList('ranking-linea-list', rankings.lineaWinners, 'LINEA');
+    renderRankingList('ranking-bingo-list', rankings.bingoWinners, 'BINGO');
+    renderTVPodium(rankings);
 
     // TV footer stats
     el('tv-stat-played').textContent = 'Canciones sonadas: ' + appState.admin.playedSongIds.length + '/' + DATA.SONGS.length;
-    el('tv-stat-lineas').textContent = 'Líneas: ' + lineas.length;
-    el('tv-stat-bingos').textContent = 'Bingos: ' + bingos.length;
+    el('tv-stat-lineas').textContent = 'Líneas: ' + rankings.lineaWinners.length;
+    el('tv-stat-bingos').textContent = 'Bingos: ' + rankings.bingoWinners.length;
 
-    renderAdminFeed(roundEvents);
+    renderAdminFeed(roundEvents, rankings);
     renderDJList();
     renderAdminPlayers();
   }
 
-  function renderAdminFeed(roundEvents) {
+  function renderAdminFeed(roundEvents, rankings) {
     var feed = el('admin-feed');
     if (!roundEvents.length) {
       feed.innerHTML = '<div class="feed-empty">Todavía no llegaron avisos en esta ronda.<br />Cuando alguien haga Línea o Bingo, va a aparecer acá al instante.</div>';
@@ -1844,12 +2007,25 @@
     }
 
     var playedSet = new Set(appState.admin.playedSongIds);
+    var rankMap = (rankings && rankings.rankByEventId) ? rankings.rankByEventId : {};
     feed.innerHTML = '';
 
     roundEvents.forEach(function (ev) {
       var isBingo = ev.type === 'BINGO';
       var isVerified = appState.admin.verifiedIds.indexOf(ev.eventId) !== -1;
       var isDismissed = appState.admin.dismissedIds.indexOf(ev.eventId) !== -1;
+      var rankEntry = rankMap[ev.eventId];
+      var rankBadgeHtml = '';
+
+      if (isDismissed) {
+        rankBadgeHtml = '<span class="feed-rank-badge muted">Descartado</span>';
+      } else if (rankEntry && rankEntry.rank) {
+        var fmt = formatRank(rankEntry.rank);
+        var clsExtra = rankEntry.rank === 2 ? ' rank-2' : (rankEntry.rank === 3 ? ' rank-3' : '');
+        rankBadgeHtml = '<span class="feed-rank-badge' + clsExtra + '">' + fmt.medal + ' ' + fmt.short + '</span>';
+      } else if (rankEntry && rankEntry.isSecondary) {
+        rankBadgeHtml = '<span class="feed-rank-badge muted">Otra línea</span>';
+      }
 
       var item = document.createElement('div');
       item.className = 'feed-item' +
@@ -1872,7 +2048,7 @@
 
       item.innerHTML =
         '<div class="feed-head">' +
-          '<div class="feed-title">' + (isBingo ? '🎆 BINGO · ' : '✨ LÍNEA · ') +
+          '<div class="feed-title">' + rankBadgeHtml + (isBingo ? '🎆 BINGO · ' : '✨ LÍNEA · ') +
             escapeHtml((ev.playerEmoji || '') + ' ' + ev.playerName) + '</div>' +
           '<div class="feed-time">' + escapeHtml(formatTime(ev.ts)) + '</div>' +
         '</div>' +
@@ -2193,18 +2369,23 @@
       el('admin-live-alert').classList.add('hidden');
     });
 
+    var testLineaIdx = 0;
+    var testBingoIdx = 0;
+
     el('btn-test-linea').addEventListener('click', function () {
+      var p = DATA.PLAYERS[testLineaIdx % DATA.PLAYERS.length] || { id: 'prueba', name: 'Prueba', emoji: '✨' };
+      testLineaIdx++;
       var sampleSongs = DATA.SONGS.slice(0, 3).map(function (s) {
         return { id: s.id, title: s.title, artist: s.artist };
       });
       var ev = {
-        eventId: makeEventId('LINEA', appState.round, 'prueba', 0),
+        eventId: makeEventId('LINEA', appState.round, p.id + '-test-' + testLineaIdx, testLineaIdx % 3),
         type: 'LINEA',
         round: appState.round,
-        playerId: 'prueba',
-        playerName: 'Prueba',
-        playerEmoji: '✨',
-        rowIndex: 0,
+        playerId: p.id,
+        playerName: p.name,
+        playerEmoji: p.emoji,
+        rowIndex: testLineaIdx % 3,
         songs: sampleSongs,
         ts: Date.now()
       };
@@ -2212,16 +2393,18 @@
     });
 
     el('btn-test-bingo').addEventListener('click', function () {
+      var p = DATA.PLAYERS[testBingoIdx % DATA.PLAYERS.length] || { id: 'prueba', name: 'Prueba', emoji: '🎆' };
+      testBingoIdx++;
       var sampleSongs = DATA.SONGS.slice(0, 9).map(function (s) {
         return { id: s.id, title: s.title, artist: s.artist };
       });
       var ev = {
-        eventId: makeEventId('BINGO', appState.round, 'prueba', 'all'),
+        eventId: makeEventId('BINGO', appState.round, p.id + '-test-' + testBingoIdx, 'all'),
         type: 'BINGO',
         round: appState.round,
-        playerId: 'prueba',
-        playerName: 'Prueba',
-        playerEmoji: '🎆',
+        playerId: p.id,
+        playerName: p.name,
+        playerEmoji: p.emoji,
         rowIndex: null,
         songs: sampleSongs,
         ts: Date.now()

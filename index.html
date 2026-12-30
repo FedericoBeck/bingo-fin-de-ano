@@ -112,6 +112,7 @@
         </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
           <span id="player-lines-pill" class="pill">0 / 3 líneas</span>
+          <span id="player-rank-pill" class="pill pill-gold hidden"></span>
           <span id="player-bingo-pill" class="pill pill-gold hidden">🎆 ¡BINGO!</span>
         </div>
       </div>
@@ -202,14 +203,22 @@
 
       <div class="spotlight-grid">
         <div class="spotlight">
-          <div class="spotlight-kicker">✨ Primera Línea</div>
-          <div id="spotlight-linea-name" class="spotlight-name">Esperando ganadora/o…</div>
-          <div id="spotlight-linea-meta" class="spotlight-meta">Todavía nadie completó 3 en fila horizontal.</div>
+          <div class="spotlight-head">
+            <div class="spotlight-kicker">✨ Podio de Línea</div>
+            <span id="ranking-linea-count" class="pill">0</span>
+          </div>
+          <div id="ranking-linea-list" class="ranking-list">
+            <div class="ranking-empty">Todavía nadie completó 3 en fila horizontal.</div>
+          </div>
         </div>
         <div class="spotlight bingo">
-          <div class="spotlight-kicker">🎆 Primer Bingo</div>
-          <div id="spotlight-bingo-name" class="spotlight-name">Esperando campeón/a…</div>
-          <div id="spotlight-bingo-meta" class="spotlight-meta">Todavía nadie completó las 9 canciones.</div>
+          <div class="spotlight-head">
+            <div class="spotlight-kicker">🎆 Podio de Bingo</div>
+            <span id="ranking-bingo-count" class="pill pill-gold">0</span>
+          </div>
+          <div id="ranking-bingo-list" class="ranking-list">
+            <div class="ranking-empty">Todavía nadie completó las 9 canciones.</div>
+          </div>
         </div>
       </div>
 
@@ -297,6 +306,7 @@
       <div id="tv-kicker" class="tv-kicker">Ronda 1 · En vivo</div>
       <h2 id="tv-main-title" class="tv-main-title">¡Que suene la música!</h2>
       <div id="tv-sub" class="tv-sub">Completá 3 en fila horizontal para hacer Línea · 9 canciones para ¡BINGO!</div>
+      <div id="tv-podium" class="tv-podium"></div>
     </div>
 
     <div class="tv-footer">

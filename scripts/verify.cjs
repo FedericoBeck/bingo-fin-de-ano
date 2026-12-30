@@ -205,6 +205,61 @@ check('Codec MQTT 3.1.1 (_mqtt) codifica/decodifica payloads largos, UTF-8, QoS 
   assert.equal(p2.remainder.length, 0);
 });
 
+// 9. Ordered winner rankings (1.º, 2.º, 3.º, 4.º...)
+check('computeRankings y formatRank ordenan ganadores (1.º, 2.º, 3.º…), dedup por jugador y promueven al descartar', () => {
+  assert.equal(Engine.formatRank(1).medal, '🥇');
+  assert.equal(Engine.formatRank(1).short, '1.º');
+  assert.equal(Engine.formatRank(2).medal, '🥈');
+  assert.equal(Engine.formatRank(3).medal, '🥉');
+  assert.equal(Engine.formatRank(4).medal, '🏅');
+  assert.equal(Engine.formatRank(4).short, '4.º');
+
+  const events = [
+    // Out of order timestamps + secondary line + other round + separate Bingo ranking
+    { eventId: 'l-3', type: 'LINEA', round: 1, playerId: 'sofia', playerName: 'Sofía', ts: 3000 },
+    { eventId: 'l-1', type: 'LINEA', round: 1, playerId: 'fede', playerName: 'Federico', ts: 1000 },
+    { eventId: 'l-1b', type: 'LINEA', round: 1, playerId: 'fede', playerName: 'Federico', ts: 1500 }, // secondary line
+    { eventId: 'l-2', type: 'LINEA', round: 1, playerId: 'maite', playerName: 'Maite', ts: 2000 },
+    { eventId: 'l-4', type: 'LINEA', round: 1, playerId: 'lucas', playerName: 'Lucas', ts: 4000 },
+    { eventId: 'l-r2', type: 'LINEA', round: 2, playerId: 'mateo', playerName: 'Mateo', ts: 500 }, // other round
+    { eventId: 'b-2', type: 'BINGO', round: 1, playerId: 'maite', playerName: 'Maite', ts: 9000 },
+    { eventId: 'b-1', type: 'BINGO', round: 1, playerId: 'lucas', playerName: 'Lucas', ts: 8000 }
+  ];
+
+  const r1 = Engine.computeRankings(events, 1, []);
+  assert.deepEqual(r1.lineaWinners.map(w => [w.rank, w.event.playerId]), [
+    [1, 'fede'],
+    [2, 'maite'],
+    [3, 'sofia'],
+    [4, 'lucas']
+  ]);
+  assert.equal(r1.rankByEventId['l-1b'].isSecondary, true);
+  assert.equal(r1.rankByEventId['l-1b'].rank, null);
+  assert.equal(r1.rankByEventId['l-r2'], undefined);
+
+  assert.deepEqual(r1.bingoWinners.map(w => [w.rank, w.event.playerId]), [
+    [1, 'lucas'],
+    [2, 'maite']
+  ]);
+
+  // Dismiss 1st place in Línea -> automatic rank promotion
+  const rAfterDismiss = Engine.computeRankings(events, 1, ['l-1']);
+  assert.deepEqual(rAfterDismiss.lineaWinners.map(w => [w.rank, w.event.playerId]), [
+    [1, 'fede'], // promoted via l-1b? Wait: l-1b is still valid for fede!
+    [2, 'maite'],
+    [3, 'sofia'],
+    [4, 'lucas']
+  ]);
+
+  // Dismiss both of fede's lines -> Maite becomes 1st, Sofía 2nd, Lucas 3rd
+  const rPromote = Engine.computeRankings(events, 1, ['l-1', 'l-1b']);
+  assert.deepEqual(rPromote.lineaWinners.map(w => [w.rank, w.event.playerId]), [
+    [1, 'maite'],
+    [2, 'sofia'],
+    [3, 'lucas']
+  ]);
+});
+
 if (!process.exitCode) {
-  console.log('\nTodas las verificaciones pasaron (' + passed + '/8).');
+  console.log('\nTodas las verificaciones pasaron (' + passed + '/9).');
 }
