@@ -132,13 +132,242 @@
       .slice(0, 64);
   }
 
+  /* ========================================================================
+   * 1B. COMPACT MQTT 3.1.1 BINARY CODEC (Zero dependencies, UTF-8 safe)
+   * ======================================================================== */
+
+  var _textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+  var _textDecoder = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8') : null;
+
+  function utf8Encode(str) {
+    var s = String(str || '');
+    if (_textEncoder) return _textEncoder.encode(s);
+    var out = [];
+    for (var i = 0; i < s.length; i++) {
+      var code = s.charCodeAt(i);
+      if (code < 0x80) out.push(code);
+      else if (code < 0x800) {
+        out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+      } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < s.length) {
+        var next = s.charCodeAt(++i);
+        var cp = 0x10000 + (((code & 0x3ff) << 10) | (next & 0x3ff));
+        out.push(
+          0xf0 | (cp >> 18),
+          0x80 | ((cp >> 12) & 0x3f),
+          0x80 | ((cp >> 6) & 0x3f),
+          0x80 | (cp & 0x3f)
+        );
+      } else {
+        out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+      }
+    }
+    return new Uint8Array(out);
+  }
+
+  function utf8Decode(bytes) {
+    if (!bytes || !bytes.length) return '';
+    if (_textDecoder) return _textDecoder.decode(bytes);
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) {
+      out += String.fromCharCode(bytes[i]);
+    }
+    return out;
+  }
+
+  function encodeRemainingLength(len) {
+    var out = [];
+    var x = len >>> 0;
+    do {
+      var digit = x % 128;
+      x = Math.floor(x / 128);
+      if (x > 0) digit = digit | 0x80;
+      out.push(digit);
+    } while (x > 0);
+    return out;
+  }
+
+  function encodeMqttString(str) {
+    var bytes = utf8Encode(str);
+    var out = new Uint8Array(2 + bytes.length);
+    out[0] = (bytes.length >> 8) & 0xff;
+    out[1] = bytes.length & 0xff;
+    out.set(bytes, 2);
+    return out;
+  }
+
+  function concatBytes(parts) {
+    var total = 0;
+    for (var i = 0; i < parts.length; i++) total += parts[i].length;
+    var out = new Uint8Array(total);
+    var offset = 0;
+    for (var j = 0; j < parts.length; j++) {
+      out.set(parts[j], offset);
+      offset += parts[j].length;
+    }
+    return out;
+  }
+
+  function buildConnectPacket(clientId, keepAliveSec) {
+    var ka = keepAliveSec != null ? (keepAliveSec & 0xffff) : 30;
+    var vh = new Uint8Array([0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02, (ka >> 8) & 0xff, ka & 0xff]);
+    var pl = encodeMqttString(clientId);
+    var rem = new Uint8Array(encodeRemainingLength(vh.length + pl.length));
+    return concatBytes([new Uint8Array([0x10]), rem, vh, pl]);
+  }
+
+  function buildSubscribePacket(packetId, topicFilter, qos) {
+    var pid = (packetId & 0xffff) || 1;
+    var vh = new Uint8Array([(pid >> 8) & 0xff, pid & 0xff]);
+    var topicBytes = encodeMqttString(topicFilter);
+    var qosByte = new Uint8Array([(qos != null ? qos : 1) & 0x03]);
+    var bodyLen = vh.length + topicBytes.length + qosByte.length;
+    var rem = new Uint8Array(encodeRemainingLength(bodyLen));
+    return concatBytes([new Uint8Array([0x82]), rem, vh, topicBytes, qosByte]);
+  }
+
+  function buildPublishPacket(topic, payloadStr, packetId, opts) {
+    var qos = (opts && opts.qos != null) ? (opts.qos & 0x03) : 0;
+    var retain = !!(opts && opts.retain);
+    var dup = !!(opts && opts.dup);
+    var header = 0x30 | (dup ? 0x08 : 0) | (qos << 1) | (retain ? 0x01 : 0);
+    var topicBytes = encodeMqttString(topic);
+    var pidBytes = qos > 0
+      ? new Uint8Array([((packetId || 1) >> 8) & 0xff, (packetId || 1) & 0xff])
+      : new Uint8Array(0);
+    var payloadBytes = payloadStr ? utf8Encode(payloadStr) : new Uint8Array(0);
+    var bodyLen = topicBytes.length + pidBytes.length + payloadBytes.length;
+    var rem = new Uint8Array(encodeRemainingLength(bodyLen));
+    return concatBytes([new Uint8Array([header]), rem, topicBytes, pidBytes, payloadBytes]);
+  }
+
+  function buildPubackPacket(packetId) {
+    var pid = (packetId & 0xffff) || 1;
+    return new Uint8Array([0x40, 0x02, (pid >> 8) & 0xff, pid & 0xff]);
+  }
+
+  function buildPingreqPacket() {
+    return new Uint8Array([0xc0, 0x00]);
+  }
+
+  function parseMqttPackets(input) {
+    var bytes = input instanceof Uint8Array ? input : new Uint8Array(input || 0);
+    var packets = [];
+    var offset = 0;
+
+    while (offset < bytes.length) {
+      var start = offset;
+      var headerByte = bytes[offset++];
+      var packetType = headerByte >> 4;
+      var flags = headerByte & 0x0f;
+
+      // Decodificar Remaining Length (variable byte integer, 1..4 bytes)
+      var multiplier = 1;
+      var remLen = 0;
+      var encodedByte = 0;
+      var rlBytes = 0;
+      var incomplete = false;
+
+      do {
+        if (offset >= bytes.length) {
+          incomplete = true;
+          break;
+        }
+        encodedByte = bytes[offset++];
+        remLen += (encodedByte & 0x7f) * multiplier;
+        multiplier *= 128;
+        rlBytes++;
+        if (rlBytes > 4) {
+          return { packets: packets, remainder: new Uint8Array(0) };
+        }
+      } while ((encodedByte & 0x80) !== 0);
+
+      if (incomplete || offset + remLen > bytes.length) {
+        offset = start;
+        break;
+      }
+
+      var body = bytes.subarray(offset, offset + remLen);
+      offset += remLen;
+
+      if (packetType === 2) {
+        // CONNACK
+        packets.push({
+          type: 'CONNACK',
+          sessionPresent: !!(body[0] & 0x01),
+          returnCode: body[1]
+        });
+      } else if (packetType === 3) {
+        // PUBLISH
+        var qos = (flags >> 1) & 0x03;
+        var retain = !!(flags & 0x01);
+        var dup = !!(flags & 0x08);
+        if (body.length < 2) continue;
+        var topicLen = (body[0] << 8) | body[1];
+        var pos = 2 + topicLen;
+        if (pos > body.length) continue;
+        var topic = utf8Decode(body.subarray(2, pos));
+        var pid = null;
+        if (qos > 0) {
+          if (pos + 2 > body.length) continue;
+          pid = (body[pos] << 8) | body[pos + 1];
+          pos += 2;
+        }
+        var payload = utf8Decode(body.subarray(pos));
+        packets.push({
+          type: 'PUBLISH',
+          topic: topic,
+          payload: payload,
+          qos: qos,
+          retain: retain,
+          dup: dup,
+          packetId: pid
+        });
+      } else if (packetType === 4) {
+        // PUBACK
+        packets.push({
+          type: 'PUBACK',
+          packetId: ((body[0] || 0) << 8) | (body[1] || 0)
+        });
+      } else if (packetType === 9) {
+        // SUBACK
+        packets.push({
+          type: 'SUBACK',
+          packetId: ((body[0] || 0) << 8) | (body[1] || 0),
+          returnCodes: Array.from(body.subarray(2))
+        });
+      } else if (packetType === 13) {
+        // PINGRESP
+        packets.push({ type: 'PINGRESP' });
+      } else {
+        packets.push({ type: 'OTHER', packetType: packetType });
+      }
+    }
+
+    return {
+      packets: packets,
+      remainder: offset < bytes.length ? bytes.slice(offset) : new Uint8Array(0)
+    };
+  }
+
+  var MqttCodec = {
+    encodeRemainingLength: encodeRemainingLength,
+    encodeMqttString: encodeMqttString,
+    buildConnectPacket: buildConnectPacket,
+    buildSubscribePacket: buildSubscribePacket,
+    buildPublishPacket: buildPublishPacket,
+    buildPubackPacket: buildPubackPacket,
+    buildPingreqPacket: buildPingreqPacket,
+    parseMqttPackets: parseMqttPackets
+  };
+
   var BingoEngine = {
     generateCard: generateCard,
     evaluateBoard: evaluateBoard,
     hashFNV1a: hashFNV1a,
     createMulberry32: createMulberry32,
     slugify: slugify,
-    sanitizeTopic: sanitizeTopic
+    sanitizeTopic: sanitizeTopic,
+    _mqtt: MqttCodec
   };
 
   if (typeof module !== 'undefined' && module.exports) {
@@ -562,14 +791,31 @@
   };
 
   /* ========================================================================
-   * 4. DUAL-LAYER REAL-TIME SYNC (ntfy.sh + BroadcastChannel + localStorage)
+   * 4. DUAL-LAYER REAL-TIME SYNC (MQTT over WSS + BroadcastChannel + localStorage)
    * ======================================================================== */
+
+  var DEFAULT_BROKERS = [
+    'wss://broker.hivemq.com:8884/mqtt',
+    'wss://broker.emqx.io:8084/mqtt'
+  ];
 
   var SyncEngine = {
     topic: '',
+    topicRoot: '',
+    brokers: [],
+    brokerIdx: 0,
     channel: null,
-    es: null,
-    pollTimer: null,
+    ws: null,
+    connected: false,
+    connecting: false,
+    connectTimer: null,
+    reconnectTimer: null,
+    pingTimer: null,
+    backoffAttempt: 0,
+    rxBuffer: new Uint8Array(0),
+    nextPacketId: 1,
+    pendingPubacks: {},
+    connectWaiters: [],
     seenIds: new Set(),
     onEvent: null,
     onStatus: null,
@@ -577,15 +823,20 @@
 
     init: function (topic, onEvent, onStatus) {
       this.topic = sanitizeTopic(topic) || 'bingo-fin-de-ano-default';
+      this.topicRoot = 'bingo-fin-de-ano/' + this.topic;
+      this.brokers = (root.BINGO_DATA && Array.isArray(root.BINGO_DATA.SYNC_BROKERS) && root.BINGO_DATA.SYNC_BROKERS.length)
+        ? root.BINGO_DATA.SYNC_BROKERS.slice()
+        : DEFAULT_BROKERS.slice();
       this.onEvent = onEvent;
       this.onStatus = onStatus;
+
+      var self = this;
 
       // BroadcastChannel (misma máquina / pestañas)
       if (typeof BroadcastChannel !== 'undefined') {
         try {
           if (this.channel) this.channel.close();
           this.channel = new BroadcastChannel(BROADCAST_NAME + '_' + this.topic);
-          var self = this;
           this.channel.onmessage = function (ev) {
             if (ev && ev.data) {
               self.receive(ev.data, 'local');
@@ -595,20 +846,39 @@
       }
 
       // localStorage storage event fallback entre pestañas
-      var self2 = this;
       window.addEventListener('storage', function (ev) {
         if (ev.key === STORAGE_SIGNAL_KEY && ev.newValue) {
           try {
             var parsed = JSON.parse(ev.newValue);
-            if (parsed && parsed.topic === self2.topic && parsed.payload) {
-              self2.receive(parsed.payload, 'storage');
+            if (parsed && parsed.topic === self.topic && parsed.payload) {
+              self.receive(parsed.payload, 'storage');
             }
           } catch (e) {}
         }
       });
 
-      this.setStatus('online');
-      this.connectSSE();
+      // Reconexión rápida al recuperar internet o desbloquear el celular
+      window.addEventListener('online', function () {
+        if (!self.connected) {
+          self.backoffAttempt = 0;
+          self.connect(true);
+        }
+      });
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && !self.connected) {
+          self.backoffAttempt = 0;
+          self.connect(true);
+        }
+      });
+
+      this.setStatus('reconnecting');
+      this.connect(false);
+    },
+
+    allocPacketId: function () {
+      var id = this.nextPacketId++;
+      if (this.nextPacketId > 65000) this.nextPacketId = 1;
+      return id;
     },
 
     setStatus: function (next) {
@@ -628,98 +898,241 @@
       }
     },
 
-    handleNtfyEnvelope: function (rawText) {
-      if (!rawText) return;
-      var envelope;
-      try {
-        envelope = JSON.parse(rawText);
-      } catch (e) {
-        return;
+    clearTimers: function () {
+      if (this.connectTimer) {
+        clearTimeout(this.connectTimer);
+        this.connectTimer = null;
       }
-      if (!envelope || envelope.event !== 'message' || !envelope.message) return;
-      var payload;
-      try {
-        payload = JSON.parse(envelope.message);
-      } catch (e) {
-        return;
+      if (this.pingTimer) {
+        clearInterval(this.pingTimer);
+        this.pingTimer = null;
       }
-      this.receive(payload, 'ntfy');
     },
 
-    connectSSE: function () {
-      if (typeof EventSource === 'undefined') {
-        this.startPolling();
-        return;
+    flushConnectWaiters: function (ok) {
+      var waiters = this.connectWaiters.slice();
+      this.connectWaiters = [];
+      for (var i = 0; i < waiters.length; i++) {
+        try { waiters[i](ok); } catch (e) {}
       }
-      if (this.es) {
-        try { this.es.close(); } catch (e) {}
-        this.es = null;
+    },
+
+    rejectPendingPubacks: function (reason) {
+      var keys = Object.keys(this.pendingPubacks);
+      for (var i = 0; i < keys.length; i++) {
+        var entry = this.pendingPubacks[keys[i]];
+        if (entry) {
+          clearTimeout(entry.timer);
+          entry.resolve({ ok: false, error: reason || 'disconnected' });
+        }
+        delete this.pendingPubacks[keys[i]];
       }
+    },
+
+    scheduleReconnect: function () {
+      if (this.reconnectTimer) return;
+      var delays = [1500, 3000, 6000];
+      var delay = delays[Math.min(this.backoffAttempt, delays.length - 1)];
+      this.backoffAttempt++;
       var self = this;
-      var url = 'https://ntfy.sh/' + encodeURIComponent(this.topic) + '/sse?since=12h';
+      this.reconnectTimer = setTimeout(function () {
+        self.reconnectTimer = null;
+        self.connect(false);
+      }, delay);
+    },
+
+    sendRaw: function (bytes) {
+      if (!this.ws || this.ws.readyState !== 1) return false;
       try {
-        this.es = new EventSource(url);
-        this.es.onopen = function () {
-          self.setStatus('online');
-          self.stopPolling();
-        };
-        this.es.onmessage = function (ev) {
-          self.setStatus('online');
-          self.handleNtfyEnvelope(ev.data);
-        };
-        this.es.onerror = function () {
-          self.setStatus('reconnecting');
-          self.startPolling();
-        };
+        this.ws.send(bytes);
+        return true;
       } catch (e) {
+        return false;
+      }
+    },
+
+    subscribeRoot: function () {
+      if (!this.connected) return false;
+      var pid = this.allocPacketId();
+      var pkt = buildSubscribePacket(pid, this.topicRoot + '/#', 1);
+      return this.sendRaw(pkt);
+    },
+
+    connect: function (resetBroker) {
+      if (typeof WebSocket === 'undefined') {
         this.setStatus('local');
-        this.startPolling();
+        this.flushConnectWaiters(false);
+        return;
       }
-    },
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+      if (resetBroker) {
+        this.brokerIdx = 0;
+      }
+      if (this.ws) {
+        try {
+          this.ws.onopen = null;
+          this.ws.onmessage = null;
+          this.ws.onerror = null;
+          this.ws.onclose = null;
+          this.ws.close();
+        } catch (e) {}
+        this.ws = null;
+      }
 
-    startPolling: function () {
-      if (this.pollTimer) return;
+      this.clearTimers();
+      this.connected = false;
+      this.connecting = true;
+      this.rxBuffer = new Uint8Array(0);
+
       var self = this;
-      this.pollOnce();
-      this.pollTimer = setInterval(function () {
-        self.pollOnce();
-      }, 12000);
-    },
+      var brokerUrl = this.brokers[this.brokerIdx % this.brokers.length];
+      var clientId = 'bingo_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36).slice(-4);
+      var failedOver = false;
 
-    stopPolling: function () {
-      if (this.pollTimer) {
-        clearInterval(this.pollTimer);
-        this.pollTimer = null;
+      function handleFailure(nextStatus) {
+        if (failedOver) return;
+        failedOver = true;
+        self.clearTimers();
+        self.connected = false;
+        self.connecting = false;
+        self.rejectPendingPubacks('disconnected');
+        self.brokerIdx = (self.brokerIdx + 1) % self.brokers.length;
+        self.setStatus(nextStatus || (navigator.onLine === false ? 'offline' : 'reconnecting'));
+        self.flushConnectWaiters(false);
+        self.scheduleReconnect();
       }
+
+      this.setStatus(navigator.onLine === false ? 'offline' : 'reconnecting');
+
+      var ws;
+      try {
+        ws = new WebSocket(brokerUrl, 'mqtt');
+        ws.binaryType = 'arraybuffer';
+        this.ws = ws;
+      } catch (e) {
+        handleFailure('offline');
+        return;
+      }
+
+      this.connectTimer = setTimeout(function () {
+        if (!self.connected) {
+          try { ws.close(); } catch (e) {}
+          handleFailure('reconnecting');
+        }
+      }, 5000);
+
+      ws.onopen = function () {
+        if (self.ws !== ws) return;
+        self.sendRaw(buildConnectPacket(clientId, 30));
+      };
+
+      ws.onmessage = function (ev) {
+        if (self.ws !== ws || !ev || !ev.data) return;
+        var chunk = new Uint8Array(ev.data);
+        var merged = chunk;
+        if (self.rxBuffer.length > 0) {
+          merged = concatBytes([self.rxBuffer, chunk]);
+        }
+        var parsed = parseMqttPackets(merged);
+        self.rxBuffer = parsed.remainder;
+
+        for (var i = 0; i < parsed.packets.length; i++) {
+          var pkt = parsed.packets[i];
+          if (pkt.type === 'CONNACK') {
+            if (pkt.returnCode === 0) {
+              self.clearTimers();
+              self.connected = true;
+              self.connecting = false;
+              self.backoffAttempt = 0;
+              self.setStatus('online');
+              self.subscribeRoot();
+              self.pingTimer = setInterval(function () {
+                if (self.connected) {
+                  self.sendRaw(buildPingreqPacket());
+                }
+              }, 20000);
+              self.flushConnectWaiters(true);
+            } else {
+              handleFailure('reconnecting');
+            }
+          } else if (pkt.type === 'PUBLISH') {
+            if (pkt.qos === 1 && pkt.packetId != null) {
+              self.sendRaw(buildPubackPacket(pkt.packetId));
+            }
+            if (pkt.payload) {
+              try {
+                var data = JSON.parse(pkt.payload);
+                self.receive(data, 'mqtt');
+              } catch (e) {}
+            }
+          } else if (pkt.type === 'PUBACK') {
+            var pending = self.pendingPubacks[pkt.packetId];
+            if (pending) {
+              clearTimeout(pending.timer);
+              delete self.pendingPubacks[pkt.packetId];
+              pending.resolve({ ok: true, packetId: pkt.packetId });
+            }
+          }
+        }
+      };
+
+      ws.onerror = function () {
+        if (self.ws !== ws) return;
+        handleFailure(navigator.onLine === false ? 'offline' : 'reconnecting');
+      };
+
+      ws.onclose = function () {
+        if (self.ws !== ws) return;
+        handleFailure(navigator.onLine === false ? 'offline' : 'reconnecting');
+      };
     },
 
+    waitForConnection: function (timeoutMs) {
+      if (this.connected) return Promise.resolve(true);
+      var self = this;
+      if (!this.connecting) {
+        this.connect(false);
+      }
+      return new Promise(function (resolve) {
+        var done = false;
+        var timer = setTimeout(function () {
+          if (done) return;
+          done = true;
+          resolve(false);
+        }, timeoutMs || 6000);
+        self.connectWaiters.push(function (ok) {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve(ok);
+        });
+      });
+    },
+
+    /**
+     * Fuerza re-sincronización de mensajes retenidos (botón "↻ Actualizar avisos").
+     */
     pollOnce: function () {
       var self = this;
-      var url = 'https://ntfy.sh/' + encodeURIComponent(this.topic) + '/json?poll=1&since=12h';
-      return fetch(url, { method: 'GET', cache: 'no-store' })
-        .then(function (res) {
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          return res.text();
-        })
-        .then(function (text) {
-          self.setStatus('online');
-          var lines = text.split('\n');
-          for (var i = 0; i < lines.length; i++) {
-            var line = lines[i].trim();
-            if (line) self.handleNtfyEnvelope(line);
-          }
-        })
-        .catch(function () {
-          self.setStatus('offline');
-        });
+      if (this.connected) {
+        this.sendRaw(buildPingreqPacket());
+        this.subscribeRoot();
+        return Promise.resolve(true);
+      }
+      this.backoffAttempt = 0;
+      this.connect(true);
+      return this.waitForConnection(5000);
     },
 
     /**
      * Publica en:
      *  1) BroadcastChannel + localStorage (instantáneo en el mismo dispositivo)
-     *  2) ntfy.sh HTTPS POST SIN headers custom (CORS simple request)
+     *  2) Broker MQTT sobre WebSocket seguro (QoS 1 + retain: true)
      */
-    publish: function (payload, meta) {
+    publish: function (payload) {
       var enriched = Object.assign({}, payload, {
         eventId: payload.eventId || makeEventId(payload.type, payload.round, payload.playerId, payload.rowIndex),
         ts: payload.ts || Date.now()
@@ -727,7 +1140,7 @@
 
       this.seenIds.add(enriched.eventId);
 
-      // 1) Mirror local
+      // 1) Mirror local instantáneo
       if (this.channel) {
         try { this.channel.postMessage(enriched); } catch (e) {}
       }
@@ -739,26 +1152,42 @@
         }));
       } catch (e) {}
 
-      // 2) ntfy.sh remoto con query params y SIN custom headers
-      var title = (meta && meta.title) ? meta.title : 'Bingo Musical';
-      var priority = (meta && meta.priority) ? meta.priority : '4';
-      var tags = (meta && meta.tags) ? meta.tags : 'musical_note';
-      var qs = '?title=' + encodeURIComponent(title) +
-               '&priority=' + encodeURIComponent(priority) +
-               '&tags=' + encodeURIComponent(tags);
-      var url = 'https://ntfy.sh/' + encodeURIComponent(this.topic) + qs;
+      // 2) MQTT WebSocket (QoS 1 + retain para que el Admin vea avisos incluso si recarga)
+      var subtopic = payload.type === 'NEW_ROUND'
+        ? '/state/round'
+        : '/ev/' + encodeURIComponent(enriched.eventId);
+      var fullTopic = this.topicRoot + subtopic;
+      var bodyStr = JSON.stringify(enriched);
+      var self = this;
+      var startTs = Date.now();
 
-      return fetch(url, {
-        method: 'POST',
-        body: JSON.stringify(enriched)
-      })
-        .then(function (res) {
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          return { ok: true, eventId: enriched.eventId, payload: enriched };
-        })
-        .catch(function (err) {
-          return { ok: false, error: err ? err.message : 'offline', eventId: enriched.eventId, payload: enriched };
+      return this.waitForConnection(6000).then(function (isReady) {
+        if (!isReady || !self.connected) {
+          return { ok: false, error: 'offline', eventId: enriched.eventId, payload: enriched };
+        }
+        var remaining = Math.max(1500, 6000 - (Date.now() - startTs));
+        return new Promise(function (resolve) {
+          var pid = self.allocPacketId();
+          var timer = setTimeout(function () {
+            delete self.pendingPubacks[pid];
+            resolve({ ok: false, error: 'timeout', eventId: enriched.eventId, payload: enriched });
+          }, remaining);
+
+          self.pendingPubacks[pid] = {
+            timer: timer,
+            resolve: function (res) {
+              resolve(Object.assign({}, res, { eventId: enriched.eventId, payload: enriched }));
+            }
+          };
+
+          var pkt = buildPublishPacket(fullTopic, bodyStr, pid, { qos: 1, retain: true });
+          if (!self.sendRaw(pkt)) {
+            clearTimeout(timer);
+            delete self.pendingPubacks[pid];
+            resolve({ ok: false, error: 'send_failed', eventId: enriched.eventId, payload: enriched });
+          }
         });
+      });
     }
   };
 
@@ -784,7 +1213,8 @@
       lastDrawnSongId: null,
       events: [],
       verifiedIds: [],
-      dismissedIds: []
+      dismissedIds: [],
+      clearedBeforeTs: 0
     }
   };
 
@@ -833,6 +1263,7 @@
       appState.admin.events = Array.isArray(saved.events) ? saved.events : [];
       appState.admin.verifiedIds = Array.isArray(saved.verifiedIds) ? saved.verifiedIds : [];
       appState.admin.dismissedIds = Array.isArray(saved.dismissedIds) ? saved.dismissedIds : [];
+      appState.admin.clearedBeforeTs = Number(saved.clearedBeforeTs) || 0;
     }
   }
 
@@ -843,7 +1274,8 @@
       lastDrawnSongId: appState.admin.lastDrawnSongId,
       events: appState.admin.events.slice(0, 120),
       verifiedIds: appState.admin.verifiedIds,
-      dismissedIds: appState.admin.dismissedIds
+      dismissedIds: appState.admin.dismissedIds,
+      clearedBeforeTs: appState.admin.clearedBeforeTs || 0
     });
   }
 
@@ -1299,6 +1731,11 @@
     }
 
     if (ev.type === 'LINEA' || ev.type === 'BINGO') {
+      // Ignorar avisos retenidos anteriores al último "Limpiar avisos" del Admin
+      if ((ev.ts || 0) < (appState.admin.clearedBeforeTs || 0)) {
+        return;
+      }
+
       // Guardar evento en el historial del admin (dedup por eventId)
       var exists = appState.admin.events.some(function (item) {
         return item.eventId === ev.eventId;
@@ -1803,6 +2240,7 @@
       appState.admin.events = [];
       appState.admin.verifiedIds = [];
       appState.admin.dismissedIds = [];
+      appState.admin.clearedBeforeTs = Date.now();
       saveAdminState();
       el('admin-live-alert').classList.add('hidden');
       renderAdmin();

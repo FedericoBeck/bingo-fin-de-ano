@@ -17,7 +17,7 @@ Aplicación web estática (cero dependencias, lista para GitHub Pages) para juga
    - Destacados de **Primera Línea** y **Primer Bingo**.
    - Control de canciones (checklist + sorteo aleatorio).
    - Inspector de cartones por invitado, reinicio de ronda en vivo y **📺 Modo Pantalla** para la TV.
-6. **Sincronización en vivo:** usa `ntfy.sh` (HTTPS SSE + POST simple sin headers custom) entre dispositivos, más `BroadcastChannel` + `localStorage` entre pestañas del mismo equipo.
+6. **Sincronización en vivo:** usa **MQTT 3.1.1 sobre WebSockets seguros (`wss://`)** con failover automático (`wss://broker.hivemq.com:8884/mqtt` → `wss://broker.emqx.io:8084/mqtt`), confirmaciones QoS 1 y mensajes retenidos para el Admin, más `BroadcastChannel` + `localStorage` entre pestañas del mismo equipo.
 
 ## Cómo cargar tus canciones e invitados reales
 Editá únicamente [`data.js`](data.js):

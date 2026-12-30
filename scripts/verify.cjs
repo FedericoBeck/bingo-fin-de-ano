@@ -128,12 +128,81 @@ check('Consistencia de IDs DOM entre app.js e index.html', () => {
   assert.equal(missing.length, 0, 'IDs referenciados en app.js ausentes en index.html: ' + missing.join(', '));
 });
 
-// 8. ntfy.sh CORS simple request safety check (no custom headers on POST)
-check('SyncEngine publica sin custom HTTP headers en ntfy.sh', () => {
-  const appJs = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
-  const postBlock = appJs.match(/fetch\(url,\s*\{[\s\S]*?\}\)/);
-  assert.ok(postBlock, 'No se encontró fetch POST en app.js');
-  assert.ok(!/headers\s*:/i.test(postBlock[0]), 'El POST a ntfy.sh no debe incluir headers personalizados');
+// 8. MQTT 3.1.1 binary codec tests (multi-byte length, UTF-8 accents/emojis, retain, QoS 1, concat & split frames)
+check('Codec MQTT 3.1.1 (_mqtt) codifica/decodifica payloads largos, UTF-8, QoS 1 y frames partidos', () => {
+  const mqtt = Engine._mqtt;
+  assert.ok(mqtt, 'Falta BingoEngine._mqtt');
+
+  // Remaining length encoding boundaries (127 -> 1 byte, 128 -> 2 bytes, 16384 -> 3 bytes)
+  assert.deepEqual(mqtt.encodeRemainingLength(127), [127]);
+  assert.deepEqual(mqtt.encodeRemainingLength(128), [0x80, 0x01]);
+  assert.deepEqual(mqtt.encodeRemainingLength(16384), [0x80, 0x80, 0x01]);
+
+  // Realistic 9-song Bingo payload (> 500 bytes, Spanish accents & emojis)
+  const payloadObj = {
+    eventId: 'BINGO-1-sofia-all-test123',
+    type: 'BINGO',
+    round: 1,
+    playerId: 'sofia',
+    playerName: 'Sofía',
+    playerEmoji: '🎆✨',
+    songs: Array.from({ length: 9 }, (_, i) => ({
+      id: 's0' + (i + 1),
+      title: 'Canción de Fin de Año Nº ' + (i + 1) + ' — ¡Celebración!',
+      artist: 'Orquesta Año Nuevo 2027 🥂'
+    })),
+    ts: 1798595000000
+  };
+  const payloadStr = JSON.stringify(payloadObj);
+  assert.ok(Buffer.byteLength(payloadStr, 'utf8') > 500, 'El payload de prueba debe superar los 500 bytes');
+
+  const topic = 'bingo-fin-de-ano/test-sala/ev/BINGO-1-sofia-all-test123';
+  const pubPkt = mqtt.buildPublishPacket(topic, payloadStr, 42, { qos: 1, retain: true });
+  const roundTrip = mqtt.parseMqttPackets(pubPkt);
+  assert.equal(roundTrip.packets.length, 1);
+  assert.equal(roundTrip.remainder.length, 0);
+  const msg = roundTrip.packets[0];
+  assert.equal(msg.type, 'PUBLISH');
+  assert.equal(msg.topic, topic);
+  assert.equal(msg.qos, 1);
+  assert.equal(msg.retain, true);
+  assert.equal(msg.packetId, 42);
+  assert.deepEqual(JSON.parse(msg.payload), payloadObj);
+
+  // Concatenated packets: CONNACK + PUBLISH + PUBACK
+  const connack = new Uint8Array([0x20, 0x02, 0x00, 0x00]);
+  const puback = mqtt.buildPubackPacket(42);
+  const combined = new Uint8Array(connack.length + pubPkt.length + puback.length);
+  combined.set(connack, 0);
+  combined.set(pubPkt, connack.length);
+  combined.set(puback, connack.length + pubPkt.length);
+
+  const parsedMulti = mqtt.parseMqttPackets(combined);
+  assert.equal(parsedMulti.packets.length, 3);
+  assert.equal(parsedMulti.packets[0].type, 'CONNACK');
+  assert.equal(parsedMulti.packets[0].returnCode, 0);
+  assert.equal(parsedMulti.packets[1].type, 'PUBLISH');
+  assert.equal(parsedMulti.packets[2].type, 'PUBACK');
+  assert.equal(parsedMulti.packets[2].packetId, 42);
+  assert.equal(parsedMulti.remainder.length, 0);
+
+  // Fragmented frame handling
+  const splitAt = connack.length + 17;
+  const part1 = combined.subarray(0, splitAt);
+  const part2 = combined.subarray(splitAt);
+  const p1 = mqtt.parseMqttPackets(part1);
+  assert.equal(p1.packets.length, 1);
+  assert.equal(p1.packets[0].type, 'CONNACK');
+  assert.equal(p1.remainder.length, 17);
+
+  const reassembled = new Uint8Array(p1.remainder.length + part2.length);
+  reassembled.set(p1.remainder, 0);
+  reassembled.set(part2, p1.remainder.length);
+  const p2 = mqtt.parseMqttPackets(reassembled);
+  assert.equal(p2.packets.length, 2);
+  assert.equal(p2.packets[0].type, 'PUBLISH');
+  assert.equal(p2.packets[1].type, 'PUBACK');
+  assert.equal(p2.remainder.length, 0);
 });
 
 if (!process.exitCode) {

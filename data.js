@@ -30,9 +30,16 @@
     // Tip: el link con ?admin=1 entra directo sin pedir PIN.
     ADMIN_PIN: '2027',
 
-    // Canal único para avisos en tiempo real entre celulares (vía ntfy.sh).
+    // Canal único para avisos en tiempo real entre celulares (WebSocket MQTT).
     // Podés sobreescribirlo agregando ?sala=otro-nombre en la URL.
     SYNC_TOPIC: 'bingo-fin-de-ano-fede-2026-v1-k8m3x9q2',
+
+    // Brokers WebSocket seguros públicos con failover automático.
+    // HiveMQ primero porque soporta entrega en vivo + mensajes retenidos.
+    SYNC_BROKERS: [
+      'wss://broker.hivemq.com:8884/mqtt',
+      'wss://broker.emqx.io:8084/mqtt'
+    ],
 
     // URL base opcional de GitHub Pages (se detecta automático en el navegador)
     PUBLIC_URL: 'https://federicobeck.github.io/bingo-fin-de-ano/',
