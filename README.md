@@ -22,7 +22,7 @@ Aplicación web estática (cero dependencias, lista para GitHub Pages) para juga
 ## Cómo cargar tus canciones e invitados reales
 Editá únicamente [`data.js`](data.js):
 - `PLAYERS`: reemplazá la lista de nombres y emojis de ejemplo.
-- `SONGS`: reemplazá las 30 canciones de ejemplo por tu playlist real (mínimo 9; recomendado 24–40).
+- `SONGS`: catálogo actual de 60 canciones argentinas y santafesinas (mínimo 9; recomendado 24–60).
 - `ADMIN_PIN` / `SYNC_TOPIC`: opcional si querés cambiarlos antes de la fiesta.
 
 ## Verificación local

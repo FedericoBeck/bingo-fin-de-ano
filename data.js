@@ -64,41 +64,80 @@
     ],
 
     // ========================================================================
-    // CANCIONES (30 temas de ejemplo — reemplazar cuando tengas la playlist)
-    // Mínimo requerido: GRID_ROWS * GRID_COLS (9 canciones).
-    // Recomendado: 24 a 40 canciones para que los cartones varíen bien.
+    // CANCIONES (60 clásicos argentinos, santafesinos y del Litoral)
     // ========================================================================
     SONGS: [
-      { id: 's01', title: 'La Vida Es Un Carnaval', artist: 'Celia Cruz', tag: 'Clásico' },
-      { id: 's02', title: 'Persiana Americana', artist: 'Soda Stereo', tag: 'Rock AR' },
-      { id: 's03', title: 'De Música Ligera', artist: 'Soda Stereo', tag: 'Rock AR' },
-      { id: 's04', title: 'Baila Esta Cumbia', artist: 'Selena', tag: 'Cumbia' },
-      { id: 's05', title: 'Bombón Asesino', artist: 'Los Palmeras', tag: 'Cumbia' },
-      { id: 's06', title: 'Soy Sabalero', artist: 'Los Palmeras', tag: 'Cumbia' },
-      { id: 's07', title: 'La Bestia Pop', artist: 'Patricio Rey', tag: 'Rock AR' },
-      { id: 's08', title: 'El Farolito', artist: 'Los Piojos', tag: 'Rock AR' },
-      { id: 's09', title: 'Lamento Boliviano', artist: 'Enanitos Verdes', tag: 'Rock AR' },
-      { id: 's10', title: 'Color Esperanza', artist: 'Diego Torres', tag: 'Pop' },
-      { id: 's11', title: 'Un Año Más', artist: 'Mecano', tag: 'Fin de Año' },
-      { id: 's12', title: 'Dancing Queen', artist: 'ABBA', tag: 'Disco' },
-      { id: 's13', title: 'I Will Survive', artist: 'Gloria Gaynor', tag: 'Disco' },
-      { id: 's14', title: 'Uptown Funk', artist: 'Bruno Mars', tag: 'Pop' },
-      { id: 's15', title: 'Happy', artist: 'Pharrell Williams', tag: 'Pop' },
-      { id: 's16', title: 'Don’t Stop Me Now', artist: 'Queen', tag: 'Rock' },
-      { id: 's17', title: 'Gasolina', artist: 'Daddy Yankee', tag: 'Fiesta' },
-      { id: 's18', title: 'Danza Kuduro', artist: 'Don Omar', tag: 'Fiesta' },
-      { id: 's19', title: 'La Bicicleta', artist: 'Shakira & Carlos Vives', tag: 'Latino' },
-      { id: 's20', title: 'Vivir Mi Vida', artist: 'Marc Anthony', tag: 'Salsa' },
-      { id: 's21', title: 'Beso a Beso', artist: 'La Mona Jiménez', tag: 'Cuarteto' },
-      { id: 's22', title: 'Soy Cordobés', artist: 'Rodrigo', tag: 'Cuarteto' },
-      { id: 's23', title: 'Y Nos Dieron las Diez', artist: 'Joaquín Sabina', tag: 'Clásico' },
-      { id: 's24', title: 'Noche de Paz Party Mix', artist: 'Los Auténticos Decadentes', tag: 'Fiesta' },
-      { id: 's25', title: 'La Guitarra', artist: 'Los Auténticos Decadentes', tag: 'Rock AR' },
-      { id: 's26', title: 'Loco (Tu Forma de Ser)', artist: 'Los Auténticos Decadentes', tag: 'Clásico' },
-      { id: 's27', title: 'Flaca', artist: 'Andrés Calamaro', tag: 'Rock AR' },
-      { id: 's28', title: 'Blinding Lights', artist: 'The Weeknd', tag: 'Pop' },
-      { id: 's29', title: 'BZRP Music Sessions #52', artist: 'Quevedo', tag: 'Urbano' },
-      { id: 's30', title: 'Tití Me Preguntó', artist: 'Bad Bunny', tag: 'Urbano' }
+      // Clásicos de Brindis y Fin de Año
+      { id: 's01', title: 'Brindis', artist: 'Soledad', tag: 'Brindis' },
+      { id: 's02', title: 'Color Esperanza', artist: 'Diego Torres', tag: 'Brindis' },
+      { id: 's03', title: 'Muchachos, ahora nos volvimos a ilusionar', artist: 'La Mosca', tag: 'Brindis' },
+      { id: 's04', title: 'Para no verte más', artist: 'La Mosca', tag: 'Brindis' },
+      { id: 's05', title: 'La vida es un carnaval', artist: 'Celia Cruz', tag: 'Brindis' },
+      { id: 's06', title: 'Vivir mi vida', artist: 'Marc Anthony', tag: 'Brindis' },
+
+      // Cumbia y Cuarteto
+      { id: 's07', title: 'El bombón asesino', artist: 'Los Palmeras', tag: 'Cumbia' },
+      { id: 's08', title: 'Soy sabalero', artist: 'Los Palmeras', tag: 'Cumbia' },
+      { id: 's09', title: 'No me arrepiento de este amor', artist: 'Gilda', tag: 'Cumbia' },
+      { id: 's10', title: 'Fuiste', artist: 'Gilda', tag: 'Cumbia' },
+      { id: 's11', title: 'Soy cordobés', artist: 'Rodrigo', tag: 'Cuarteto' },
+      { id: 's12', title: 'Ocho cuarenta', artist: 'Rodrigo', tag: 'Cuarteto' },
+      { id: 's13', title: 'La mano de Dios', artist: 'Rodrigo', tag: 'Cuarteto' },
+      { id: 's14', title: 'Quién se ha tomado todo el vino', artist: 'La Mona Jiménez', tag: 'Cuarteto' },
+      { id: 's15', title: 'Beso a beso', artist: 'La Mona Jiménez', tag: 'Cuarteto' },
+      { id: 's16', title: 'La pollera amarilla', artist: 'Gladys "La Bomba Tucumana"', tag: 'Cumbia' },
+      { id: 's17', title: 'Mentirosa', artist: 'Ráfaga', tag: 'Cumbia' },
+      { id: 's18', title: 'Una cerveza', artist: 'Ráfaga', tag: 'Cumbia' },
+      { id: 's19', title: 'La cumbia de los trapos', artist: 'Yerba Brava', tag: 'Cumbia' },
+      { id: 's20', title: 'La morocha', artist: 'Luck Ra', tag: 'Cuarteto' },
+
+      // Rock Nacional y Pop de Fiesta
+      { id: 's21', title: 'La guitarra', artist: 'Los Auténticos Decadentes', tag: 'Rock AR' },
+      { id: 's22', title: 'Loco (Tu forma de ser)', artist: 'Los Auténticos Decadentes', tag: 'Rock AR' },
+      { id: 's23', title: 'De música ligera', artist: 'Soda Stereo', tag: 'Rock AR' },
+      { id: 's24', title: 'Persiana americana', artist: 'Soda Stereo', tag: 'Rock AR' },
+      { id: 's25', title: 'Lamento boliviano', artist: 'Los Enanitos Verdes', tag: 'Rock AR' },
+      { id: 's26', title: 'Tu cárcel', artist: 'Los Enanitos Verdes', tag: 'Rock AR' },
+      { id: 's27', title: 'Matador', artist: 'Los Fabulosos Cadillacs', tag: 'Rock AR' },
+      { id: 's28', title: 'Vasos vacíos', artist: 'Los Fabulosos Cadillacs', tag: 'Rock AR' },
+      { id: 's29', title: 'Mil horas', artist: 'Los Abuelos de la Nada', tag: 'Rock AR' },
+      { id: 's30', title: 'Costumbres argentinas', artist: 'Los Abuelos de la Nada', tag: 'Rock AR' },
+      { id: 's31', title: 'Mariposa tecknicolor', artist: 'Fito Páez', tag: 'Rock AR' },
+      { id: 's32', title: 'Verano del 92', artist: 'Los Piojos', tag: 'Rock AR' },
+      { id: 's33', title: 'Ji Ji Ji', artist: 'Patricio Rey y sus Redonditos de Ricota', tag: 'Rock AR' },
+      { id: 's34', title: 'Mi enfermedad', artist: 'Fabiana Cantilo / Los Rodríguez', tag: 'Rock AR' },
+
+      // Clásicos de Siempre y Nostalgia
+      { id: 's35', title: 'La felicidad', artist: 'Palito Ortega', tag: 'Clásico' },
+      { id: 's36', title: 'Despeinada', artist: 'Palito Ortega', tag: 'Clásico' },
+      { id: 's37', title: 'Dame fuego', artist: 'Sandro', tag: 'Clásico' },
+      { id: 's38', title: 'Rosa, rosa', artist: 'Sandro', tag: 'Clásico' },
+      { id: 's39', title: 'Qué tendrá el petiso', artist: 'Ricky Maravilla', tag: 'Clásico' },
+      { id: 's40', title: 'El tren del cielo', artist: 'Soledad', tag: 'Clásico' },
+
+      // Extras típicos de Santa Fe y el Litoral
+      { id: 's41', title: 'Qué quiere la Chola', artist: 'Los Palmeras', tag: 'Santa Fe' },
+      { id: 's42', title: 'Olvídala', artist: 'Los Palmeras', tag: 'Santa Fe' },
+      { id: 's43', title: 'Tramposa y mentirosa', artist: 'Leo Mattioli', tag: 'Santa Fe' },
+      { id: 's44', title: 'Jurabas tú', artist: 'Los del Fuego', tag: 'Santa Fe' },
+      { id: 's45', title: 'Tatuaje', artist: 'Sergio Torres', tag: 'Santa Fe' },
+      { id: 's46', title: 'Hasta el sol de hoy', artist: 'Mario Pereyra', tag: 'Santa Fe' },
+      { id: 's47', title: 'La pachanga', artist: 'Vilma Palma e Vampiros', tag: 'Santa Fe' },
+      { id: 's48', title: 'Y dale alegría a mi corazón', artist: 'Fito Páez', tag: 'Santa Fe' },
+      { id: 's49', title: 'A Don Ata', artist: 'Soledad', tag: 'Santa Fe' },
+      { id: 's50', title: 'Oye mujer', artist: 'Ke Personajes', tag: 'Litoral' },
+
+      // Extras infaltables de fiesta argentina
+      { id: 's51', title: 'El murguero', artist: 'Los Auténticos Decadentes', tag: 'Fiesta' },
+      { id: 's52', title: 'No te creas tan importante', artist: 'Damas Gratis', tag: 'Cumbia' },
+      { id: 's53', title: 'Me vas a extrañar', artist: 'Damas Gratis', tag: 'Cumbia' },
+      { id: 's54', title: 'Corazón mentiroso', artist: 'Karina', tag: 'Cumbia' },
+      { id: 's55', title: 'Universo paralelo', artist: 'La Konga', tag: 'Cuarteto' },
+      { id: 's56', title: 'Violeta', artist: 'Alcides', tag: 'Clásico' },
+      { id: 's57', title: 'Don', artist: 'Miranda!', tag: 'Pop AR' },
+      { id: 's58', title: 'Flaca', artist: 'Andrés Calamaro', tag: 'Rock AR' },
+      { id: 's59', title: 'Te quiero tanto', artist: 'Sergio Denis', tag: 'Clásico' },
+      { id: 's60', title: 'La ley y la trampa', artist: 'El Chaqueño Palavecino', tag: 'Folklore' }
     ]
   };
 
