@@ -597,7 +597,9 @@
   };
 
   /* ========================================================================
-   * 3A. AMBIENT CHAMPAGNE BUBBLES & GOLDEN BOKEH (#ambient-canvas)
+   * 3A. AMBIENT LIQUID LIGHT NEBULA (#ambient-canvas)
+   * Slow-drifting luminous aurora pools so every frosted glass pane refracts
+   * genuine shifting light + whisper-soft crystal motes.
    * ======================================================================== */
 
   var AmbientFX = {
@@ -606,7 +608,9 @@
     width: 0,
     height: 0,
     dpr: 1,
-    bubbles: [],
+    orbs: [],
+    motes: [],
+    t: 0,
     rafId: null,
     reduced: false,
 
@@ -617,6 +621,7 @@
       this.ctx = this.canvas.getContext('2d');
       this.resize();
       this.seed();
+      this.draw();
       if (this.reduced) return;
 
       var self = this;
@@ -643,20 +648,21 @@
     },
 
     seed: function () {
-      this.bubbles = [];
-      var count = Math.min(42, Math.max(22, Math.floor((this.width || 1000) / 34)));
-      for (var i = 0; i < count; i++) {
-        var isBokeh = i % 5 === 0;
-        this.bubbles.push({
+      this.orbs = [
+        { cx: 0.22, cy: 0.18, ax: 0.14, ay: 0.12, fx: 0.00028, fy: 0.00022, p: 0.2, r: 0.56, color: 'rgba(30, 58, 138, 0.36)' }, // Midnight Sapphire
+        { cx: 0.74, cy: 0.16, ax: 0.16, ay: 0.11, fx: 0.00024, fy: 0.00031, p: 1.7, r: 0.52, color: 'rgba(231, 194, 114, 0.24)' }, // Warm Champagne
+        { cx: 0.42, cy: 0.76, ax: 0.18, ay: 0.12, fx: 0.00021, fy: 0.00027, p: 3.1, r: 0.58, color: 'rgba(109, 74, 255, 0.22)' }, // Iridescent Pearl-Violet
+        { cx: 0.84, cy: 0.78, ax: 0.12, ay: 0.14, fx: 0.00026, fy: 0.00019, p: 4.6, r: 0.48, color: 'rgba(217, 91, 138, 0.18)' } // Soft Rose-Dawn
+      ];
+      this.motes = [];
+      for (var i = 0; i < 16; i++) {
+        this.motes.push({
           x: Math.random() * (this.width || 1000),
           y: Math.random() * (this.height || 800),
-          r: isBokeh ? (10 + Math.random() * 18) : (1.2 + Math.random() * 2.8),
-          vy: isBokeh ? (0.14 + Math.random() * 0.22) : (0.35 + Math.random() * 0.65),
-          swayAmp: isBokeh ? 0.55 : 0.35,
-          swayFreq: 0.008 + Math.random() * 0.012,
+          r: 0.9 + Math.random() * 1.6,
+          vy: 0.18 + Math.random() * 0.26,
           phase: Math.random() * Math.PI * 2,
-          alpha: isBokeh ? (0.04 + Math.random() * 0.05) : (0.18 + Math.random() * 0.34),
-          isBokeh: isBokeh
+          alpha: 0.12 + Math.random() * 0.24
         });
       }
     },
@@ -665,6 +671,7 @@
       if (this.reduced || this.rafId || !this.ctx) return;
       var self = this;
       var tick = function () {
+        self.t += 16;
         self.draw();
         self.rafId = requestAnimationFrame(tick);
       };
@@ -681,39 +688,45 @@
     draw: function () {
       var ctx = this.ctx;
       if (!ctx) return;
-      ctx.clearRect(0, 0, this.width, this.height);
+      var w = this.width;
+      var h = this.height;
+      var maxDim = Math.max(w, h);
 
-      for (var i = 0; i < this.bubbles.length; i++) {
-        var b = this.bubbles[i];
-        b.phase += b.swayFreq;
-        b.y -= b.vy;
-        b.x += Math.sin(b.phase) * b.swayAmp;
+      ctx.fillStyle = '#04060c';
+      ctx.fillRect(0, 0, w, h);
 
-        if (b.y < -b.r - 12) {
-          b.y = this.height + b.r + 8;
-          b.x = Math.random() * this.width;
+      // Slow-drifting luminous aurora pools
+      for (var i = 0; i < this.orbs.length; i++) {
+        var o = this.orbs[i];
+        var ox = (o.cx + Math.sin(this.t * o.fx + o.p) * o.ax) * w;
+        var oy = (o.cy + Math.cos(this.t * o.fy + o.p * 1.3) * o.ay) * h;
+        var rad = maxDim * o.r;
+        var grad = ctx.createRadialGradient(ox, oy, 0, ox, oy, rad);
+        grad.addColorStop(0, o.color);
+        grad.addColorStop(1, 'rgba(4, 6, 12, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(ox, oy, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Whisper-soft floating crystal motes
+      for (var m = 0; m < this.motes.length; m++) {
+        var mt = this.motes[m];
+        mt.phase += 0.012;
+        mt.y -= mt.vy;
+        mt.x += Math.sin(mt.phase) * 0.2;
+        if (mt.y < -10) {
+          mt.y = h + 10;
+          mt.x = Math.random() * w;
         }
-
-        if (b.isBokeh) {
-          var grad = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
-          grad.addColorStop(0, 'rgba(248, 222, 150, ' + b.alpha + ')');
-          grad.addColorStop(1, 'rgba(248, 222, 150, 0)');
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.save();
-          ctx.globalAlpha = b.alpha * (0.72 + 0.28 * Math.sin(b.phase * 2.2));
-          ctx.strokeStyle = 'rgba(255, 240, 195, 0.9)';
-          ctx.fillStyle = 'rgba(248, 222, 150, 0.35)';
-          ctx.lineWidth = 0.7;
-          ctx.beginPath();
-          ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
-        }
+        ctx.save();
+        ctx.globalAlpha = mt.alpha * (0.65 + 0.35 * Math.sin(mt.phase * 1.8));
+        ctx.fillStyle = '#fff8e7';
+        ctx.beginPath();
+        ctx.arc(mt.x, mt.y, mt.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
     }
   };
@@ -735,8 +748,8 @@
     flashes: [],
     salvoTimers: [],
 
-    PALETTE_GOLD: ['#fffbe8', '#f8de96', '#e6ba55', '#c8932b', '#ffffff'],
-    PALETTE_PARTY: ['#fff3c7', '#f8de96', '#e6ba55', '#e84a72', '#34d399', '#e2e8f0', '#fda4af'],
+    PALETTE_GOLD: ['#ffffff', '#fff6dc', '#f5d892', '#e2e8f0', '#fde68a'],
+    PALETTE_PARTY: ['#ffffff', '#fff3cf', '#f5d892', '#bae6fd', '#fda4af', '#c4b5fd', '#a7f3d0'],
 
     init: function () {
       this.canvas = document.getElementById('fx-canvas');
@@ -1872,7 +1885,6 @@
           btn.className = 'song-cell' + (isMarked ? ' marked' : '');
           btn.setAttribute('aria-pressed', isMarked ? 'true' : 'false');
           btn.innerHTML =
-            (song.tag ? '<span class="song-tag">' + escapeHtml(song.tag) + '</span>' : '') +
             '<span class="song-title">' + escapeHtml(song.title) + '</span>' +
             '<span class="song-artist">' + escapeHtml(song.artist) + '</span>' +
             '<span class="cell-stamp" aria-hidden="true">✓</span>';
@@ -2758,14 +2770,14 @@
       var diff = targetMs - Date.now();
       var text;
       if (diff <= 0) {
-        text = '🥂 ¡FELIZ ' + targetYear + '! 🥂';
+        text = '¡Feliz ' + targetYear + '! 🥂';
       } else {
         var totalSec = Math.floor(diff / 1000);
         var days = Math.floor(totalSec / 86400);
         var hrs = Math.floor((totalSec % 86400) / 3600);
         var mins = Math.floor((totalSec % 3600) / 60);
         var secs = totalSec % 60;
-        text = '🥂 ' + targetYear + ' en ' + (days > 0 ? days + 'd ' : '') + pad2(hrs) + 'h ' + pad2(mins) + 'm ' + pad2(secs) + 's';
+        text = targetYear + ' en ' + (days > 0 ? days + 'd ' : '') + pad2(hrs) + 'h ' + pad2(mins) + 'm ' + pad2(secs) + 's';
       }
       var w = el('welcome-countdown');
       var t = el('tv-countdown');
@@ -2776,12 +2788,26 @@
     setInterval(update, 1000);
   }
 
+  function bindGlassLight() {
+    document.addEventListener('pointermove', function (ev) {
+      if (ev.pointerType === 'touch') return;
+      var target = ev.target && ev.target.closest ? ev.target.closest('.song-cell, .player-btn') : null;
+      if (!target) return;
+      var rect = target.getBoundingClientRect();
+      var x = ev.clientX - rect.left;
+      var y = ev.clientY - rect.top;
+      target.style.setProperty('--gx', x + 'px');
+      target.style.setProperty('--gy', y + 'px');
+    }, { passive: true });
+  }
+
   function bootstrap() {
     loadAdminState();
     SoundFX.loadPref();
     updateSoundButtons();
     AmbientFX.init();
     FXEngine.init();
+    bindGlassLight();
     startCountdownTicker();
     bindEvents();
 
