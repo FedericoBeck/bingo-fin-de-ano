@@ -1516,7 +1516,7 @@
       } catch (e) {}
 
       // 2) MQTT WebSocket (QoS 1 + retain para que el Admin vea avisos incluso si recarga)
-      var subtopic = payload.type === 'NEW_ROUND'
+      var subtopic = (payload.type === 'NEW_ROUND' || payload.type === 'RESET_ALL')
         ? '/state/round'
         : '/ev/' + encodeURIComponent(enriched.eventId);
       var fullTopic = this.topicRoot + subtopic;
@@ -1577,7 +1577,8 @@
       events: [],
       verifiedIds: [],
       dismissedIds: [],
-      clearedBeforeTs: 0
+      clearedBeforeTs: 0,
+      lastResetAt: 0
     }
   };
 
@@ -1613,6 +1614,20 @@
     setJsonStorage(playerStateKey(round, playerId), state);
   }
 
+  function clearLocalPlayerCards() {
+    var prefix = STORAGE_PREFIX + 'card_' + activeTopic + '_';
+    try {
+      var toRemove = [];
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf(prefix) === 0) toRemove.push(k);
+      }
+      for (var j = 0; j < toRemove.length; j++) {
+        localStorage.removeItem(toRemove[j]);
+      }
+    } catch (e) {}
+  }
+
   function adminStateKey() {
     return STORAGE_PREFIX + 'admin_' + activeTopic;
   }
@@ -1627,6 +1642,7 @@
       appState.admin.verifiedIds = Array.isArray(saved.verifiedIds) ? saved.verifiedIds : [];
       appState.admin.dismissedIds = Array.isArray(saved.dismissedIds) ? saved.dismissedIds : [];
       appState.admin.clearedBeforeTs = Number(saved.clearedBeforeTs) || 0;
+      appState.admin.lastResetAt = Number(saved.lastResetAt) || 0;
     }
   }
 
@@ -1638,7 +1654,8 @@
       events: appState.admin.events.slice(0, 120),
       verifiedIds: appState.admin.verifiedIds,
       dismissedIds: appState.admin.dismissedIds,
-      clearedBeforeTs: appState.admin.clearedBeforeTs || 0
+      clearedBeforeTs: appState.admin.clearedBeforeTs || 0,
+      lastResetAt: appState.admin.lastResetAt || 0
     });
   }
 
@@ -2132,6 +2149,34 @@
    * ======================================================================== */
 
   function onIncomingSyncEvent(ev) {
+    if (ev.type === 'RESET_ALL') {
+      var resetTs = Number(ev.resetAt) || Number(ev.ts) || Date.now();
+      if (resetTs <= (appState.admin.lastResetAt || 0)) {
+        return;
+      }
+      appState.admin.lastResetAt = resetTs;
+      appState.admin.clearedBeforeTs = resetTs;
+      appState.round = Number(ev.round) || Number(DATA.DEFAULT_ROUND) || 1;
+      appState.pendingRound = null;
+      appState.lastCelebration = null;
+      appState.lastFailedNotify = null;
+      appState.admin.playedSongIds = [];
+      appState.admin.lastDrawnSongId = null;
+      appState.admin.events = [];
+      appState.admin.verifiedIds = [];
+      appState.admin.dismissedIds = [];
+      clearLocalPlayerCards();
+      saveAdminState();
+      el('admin-live-alert').classList.add('hidden');
+      el('player-delivery-box').classList.add('hidden');
+      el('btn-replay-celebration').classList.add('hidden');
+      if (appState.view === 'admin') renderAdmin();
+      else if (appState.view === 'player') renderPlayerCard();
+      else renderWelcome();
+      showToast('🔄 El Admin reinició el bingo desde cero');
+      return;
+    }
+
     if (ev.type === 'NEW_ROUND') {
       var nextRound = Number(ev.round) || 1;
       if (nextRound > appState.round) {
@@ -3215,6 +3260,39 @@
       saveAdminState();
       el('admin-live-alert').classList.add('hidden');
       renderAdmin();
+    });
+
+    el('btn-reset-all').addEventListener('click', function () {
+      if (!confirm('¿Resetear TODO el bingo de cero? Se vuelve a Ronda 1 y se borran todas las métricas, podios, avisos, canciones sonadas y cartones (tu conexión de Spotify se mantiene).')) return;
+      var now = Date.now();
+      appState.round = Number(DATA.DEFAULT_ROUND) || 1;
+      appState.pendingRound = null;
+      appState.lastCelebration = null;
+      appState.lastFailedNotify = null;
+      testLineaIdx = 0;
+      testBingoIdx = 0;
+      appState.admin.playedSongIds = [];
+      appState.admin.lastDrawnSongId = null;
+      appState.admin.events = [];
+      appState.admin.verifiedIds = [];
+      appState.admin.dismissedIds = [];
+      appState.admin.clearedBeforeTs = now;
+      appState.admin.lastResetAt = now;
+      clearLocalPlayerCards();
+      SpotifyController.hideEmbed();
+      saveAdminState();
+      el('admin-live-alert').classList.add('hidden');
+      el('tv-kicker').textContent = 'Ronda ' + appState.round + ' · En vivo';
+      el('tv-main-title').textContent = 'Que suene la música';
+      el('tv-sub').textContent = '3 en fila horizontal para Línea · 9 canciones para Bingo';
+      SyncEngine.publish({
+        type: 'RESET_ALL',
+        round: appState.round,
+        resetAt: now,
+        ts: now
+      });
+      renderAdmin();
+      showToast('✓ Bingo y métricas reseteados de cero (Ronda 1)');
     });
 
     el('btn-new-round').addEventListener('click', function () {
