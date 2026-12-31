@@ -2451,6 +2451,238 @@
   }
 
   /* ========================================================================
+   * 9A. DIRECT NATIVE AUDIO PLAYER (Works identically on iPad, iPhone & Mac)
+   * Uses official Apple/iTunes AR 30s previews with synchronous Safari unlock.
+   * ======================================================================== */
+
+  var AUDIO_CACHE_KEY = STORAGE_PREFIX + 'audio_cache_v1';
+  var SILENT_WAV_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+  function formatSec(sec) {
+    var s = Math.max(0, Math.floor(Number(sec) || 0));
+    var m = Math.floor(s / 60);
+    var r = s % 60;
+    return m + ':' + (r < 10 ? '0' + r : r);
+  }
+
+  var DirectAudioPlayer = {
+    audio: null,
+    unlocked: false,
+    loop: false,
+    isPlaying: false,
+    currentSong: null,
+    cache: {}, // songId -> { previewUrl, artwork, trackName, artistName }
+
+    init: function () {
+      this.cache = getJsonStorage(AUDIO_CACHE_KEY, {}) || {};
+      this.audio = new Audio();
+      this.audio.preload = 'auto';
+      this.audio.volume = 0.8;
+      this.audio.setAttribute('playsinline', '');
+
+      var self = this;
+      this.audio.addEventListener('play', function () {
+        self.isPlaying = true;
+        self.syncUI();
+      });
+      this.audio.addEventListener('pause', function () {
+        self.isPlaying = false;
+        self.syncUI();
+      });
+      this.audio.addEventListener('ended', function () {
+        self.isPlaying = false;
+        self.syncUI();
+      });
+      this.audio.addEventListener('timeupdate', function () {
+        self.updateProgress();
+      });
+    },
+
+    /**
+     * MUST be called synchronously inside a user tap/click handler so iPadOS
+     * and iOS Safari allow subsequent async audio.play() calls after fetch().
+     */
+    unlockFromGesture: function () {
+      if (!this.audio) this.init();
+      if (this.unlocked) return;
+      try {
+        var prevSrc = this.audio.src;
+        this.audio.src = SILENT_WAV_URI;
+        var p = this.audio.play();
+        if (p && typeof p.then === 'function') {
+          p.then(function () {
+            DirectAudioPlayer.unlocked = true;
+          }).catch(function () {});
+        } else {
+          this.unlocked = true;
+        }
+        this.audio.pause();
+        if (prevSrc && prevSrc !== SILENT_WAV_URI) {
+          this.audio.src = prevSrc;
+        }
+      } catch (e) {}
+    },
+
+    updateProgress: function () {
+      var fill = el('audio-progress-fill');
+      var label = el('audio-time-label');
+      if (!this.audio) return;
+      var dur = (this.audio.duration && isFinite(this.audio.duration)) ? this.audio.duration : 30;
+      var cur = this.audio.currentTime || 0;
+      if (fill) fill.style.width = Math.min(100, (cur / dur) * 100) + '%';
+      if (label) label.textContent = formatSec(cur) + ' / ' + formatSec(dur);
+    },
+
+    seekToRatio: function (ratio) {
+      if (!this.audio || !this.audio.duration || !isFinite(this.audio.duration)) return;
+      this.audio.currentTime = Math.max(0, Math.min(1, ratio)) * this.audio.duration;
+      this.updateProgress();
+    },
+
+    syncUI: function () {
+      var hasTrack = !!(this.currentSong && this.audio && this.audio.src && this.audio.src !== SILENT_WAV_URI);
+      var pWrap = el('audio-progress-wrap');
+      var togBtn = el('btn-audio-toggle');
+      var loopBtn = el('btn-audio-loop');
+      var volWrap = el('spotify-volume-wrap');
+      var vinylEl = el('dj-vinyl');
+
+      if (pWrap) pWrap.classList.toggle('hidden', !hasTrack);
+      if (togBtn) {
+        togBtn.classList.toggle('hidden', !hasTrack);
+        togBtn.textContent = this.isPlaying ? '⏸ Pausar' : '▶ Reanudar';
+      }
+      if (loopBtn) {
+        loopBtn.classList.toggle('hidden', !hasTrack);
+        loopBtn.classList.toggle('btn-loop-active', this.loop);
+      }
+      if (volWrap && (hasTrack || SpotifyController.isConnected())) {
+        volWrap.classList.remove('hidden');
+      }
+      if (vinylEl) {
+        vinylEl.classList.toggle('spinning', this.isPlaying || SpotifyController.isPlaying);
+      }
+      this.updateProgress();
+    },
+
+    resolvePreview: function (song) {
+      if (!song) return Promise.resolve(null);
+      if (this.cache[song.id] && this.cache[song.id].previewUrl) {
+        return Promise.resolve(this.cache[song.id]);
+      }
+      var self = this;
+      var q = buildSearchQuery(song);
+      function fetchCountry(country) {
+        var url = 'https://itunes.apple.com/search?term=' + encodeURIComponent(q) +
+                  '&media=music&entity=song&country=' + country + '&limit=5';
+        return fetch(url)
+          .then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return res.json();
+          })
+          .then(function (data) {
+            var results = (data && Array.isArray(data.results)) ? data.results : [];
+            var hit = results.find(function (x) { return x && x.previewUrl; });
+            if (!hit) return null;
+            var art = (hit.artworkUrl100 || '').replace('100x100bb', '300x300bb');
+            var info = {
+              previewUrl: hit.previewUrl,
+              artwork: art,
+              trackName: hit.trackName || song.title,
+              artistName: hit.artistName || song.artist
+            };
+            self.cache[song.id] = info;
+            setJsonStorage(AUDIO_CACHE_KEY, self.cache);
+            return info;
+          })
+          .catch(function () { return null; });
+      }
+
+      return fetchCountry('AR').then(function (hit) {
+        return hit || fetchCountry('US');
+      });
+    },
+
+    playSong: function (song) {
+      if (!song) return Promise.resolve(false);
+      if (!this.audio) this.init();
+      var self = this;
+      this.currentSong = song;
+      SpotifyController.setStatusNote('Cargando audio de "' + song.title + '"…');
+
+      return this.resolvePreview(song).then(function (info) {
+        if (!info || !info.previewUrl) {
+          self.syncUI();
+          SpotifyController.setStatusNote('Este tema no tiene vista previa directa — tocá "Abrir en Spotify ↗".');
+          return false;
+        }
+        if (info.artwork) {
+          var img = el('dj-cover-img');
+          if (img) {
+            img.src = info.artwork;
+            img.alt = info.trackName;
+            img.classList.remove('hidden');
+          }
+        }
+        self.audio.src = info.previewUrl;
+        self.audio.loop = self.loop;
+        self.audio.currentTime = 0;
+        var p = self.audio.play();
+        if (p && typeof p.then === 'function') {
+          return p.then(function () {
+            self.isPlaying = true;
+            self.syncUI();
+            SpotifyController.setStatusNote('▶ Sonando en este dispositivo: ' + info.trackName);
+            showToast('🎧 Sonando: ' + song.title);
+            return true;
+          }).catch(function () {
+            self.isPlaying = false;
+            self.syncUI();
+            SpotifyController.setStatusNote('Tocá "▶ Reanudar" para escuchar "' + song.title + '" en este iPad/celu.');
+            return false;
+          });
+        }
+        self.isPlaying = true;
+        self.syncUI();
+        return true;
+      });
+    },
+
+    togglePlayPause: function () {
+      if (!this.audio || !this.audio.src || this.audio.src === SILENT_WAV_URI) return;
+      if (this.audio.paused) {
+        this.audio.play().catch(function () {});
+      } else {
+        this.audio.pause();
+      }
+    },
+
+    toggleLoop: function () {
+      this.loop = !this.loop;
+      if (this.audio) this.audio.loop = this.loop;
+      this.syncUI();
+      showToast(this.loop ? '↻ Repetir activado' : '↻ Repetir desactivado');
+    },
+
+    setVolume: function (percent) {
+      if (!this.audio) return;
+      this.audio.volume = Math.max(0, Math.min(1, (Number(percent) || 0) / 100));
+    },
+
+    stop: function () {
+      if (this.audio) {
+        try {
+          this.audio.pause();
+          this.audio.currentTime = 0;
+        } catch (e) {}
+      }
+      this.isPlaying = false;
+      this.currentSong = null;
+      this.syncUI();
+    }
+  };
+
+  /* ========================================================================
    * 9B. SPOTIFY CONNECT DJ CONTROLLER (OAuth 2.0 PKCE + Web API + Embed fallback)
    * ======================================================================== */
 
@@ -2530,9 +2762,11 @@
       var img = el('dj-cover-img');
       if (!img) return;
       var cached = song ? this.trackCache[song.id] : null;
-      if (cached && cached.image) {
-        img.src = cached.image;
-        img.alt = cached.name || song.title;
+      var directCached = song ? DirectAudioPlayer.cache[song.id] : null;
+      var src = (cached && cached.image) || (directCached && directCached.artwork) || '';
+      if (src) {
+        img.src = src;
+        img.alt = (cached && cached.name) || (directCached && directCached.trackName) || song.title;
         img.classList.remove('hidden');
       } else {
         img.classList.add('hidden');
@@ -2566,7 +2800,7 @@
         togBtn.classList.toggle('hidden', !connected);
         togBtn.textContent = this.isPlaying ? '⏸ Pausar' : '▶ Play / Pausa';
       }
-      if (volWrap) volWrap.classList.toggle('hidden', !connected);
+      if (volWrap) volWrap.classList.toggle('hidden', !(connected || DirectAudioPlayer.currentSong));
 
       var lastSong = appState.admin.lastDrawnSongId ? findSongById(appState.admin.lastDrawnSongId) : null;
       var openLink = el('btn-spotify-open');
@@ -2849,23 +3083,16 @@
         openLink.classList.remove('hidden');
       }
 
+      // Si no hay Spotify Connect, reproducir directo dentro del navegador (iPad/iPhone/Mac)
       if (!this.isConnected()) {
         this.hideEmbed();
-        this.setStatusNote('Tocá "Abrir en Spotify" o conectá tu cuenta desde "Conectar Spotify".');
-        return Promise.resolve();
+        return DirectAudioPlayer.playSong(song);
       }
 
       var self = this;
       this.setStatusNote('Buscando "' + song.title + '" en Spotify…');
 
-      return this.resolveTrack(song).then(function (track) {
-        if (!track) {
-          self.setStatusNote('No se encontró exacto en la API — usá "Abrir en Spotify".');
-          return;
-        }
-        self.updateCoverForSong(song);
-        if (openLink) openLink.href = track.url;
-
+      function attemptPlay(track, retried) {
         var qs = self.selectedDeviceId ? ('?device_id=' + encodeURIComponent(self.selectedDeviceId)) : '';
         return self.apiFetch('/me/player/play' + qs, {
           method: 'PUT',
@@ -2873,28 +3100,43 @@
           body: JSON.stringify({ uris: [track.uri] })
         }).then(function (res) {
           if (res.status === 204 || res.status === 200) {
+            DirectAudioPlayer.stop();
             self.isPlaying = true;
             self.hideEmbed();
             self.syncUI();
             self.setStatusNote('▶ Sonando en Spotify: ' + track.name);
-            showToast('🎧 Reproduciendo: ' + song.title);
-          } else if (res.status === 404) {
+            showToast('🎧 Reproduciendo en Spotify: ' + song.title);
+          } else if (res.status === 404 && !retried) {
+            return self.refreshDevices(true).then(function (devs) {
+              if (devs && devs.length) {
+                return attemptPlay(track, true);
+              }
+              self.isPlaying = false;
+              self.syncUI();
+              self.renderEmbed(track.id);
+              return DirectAudioPlayer.playSong(song);
+            });
+          } else if (res.status === 403 || res.status === 404) {
             self.isPlaying = false;
             self.syncUI();
-            self.setStatusNote('No hay dispositivo activo. Abrí Spotify en tu compu/TV/celu o dale Play acá abajo:');
             self.renderEmbed(track.id);
-          } else if (res.status === 403) {
-            self.isPlaying = false;
-            self.syncUI();
-            self.setStatusNote('Control directo requiere Spotify Premium. Usá el reproductor embebido acá abajo:');
-            self.renderEmbed(track.id);
+            return DirectAudioPlayer.playSong(song);
           } else {
-            self.setStatusNote('No se pudo iniciar (HTTP ' + res.status + '). Probá con el reproductor embebido:');
             self.renderEmbed(track.id);
+            return DirectAudioPlayer.playSong(song);
           }
         });
+      }
+
+      return this.resolveTrack(song).then(function (track) {
+        if (!track) {
+          return DirectAudioPlayer.playSong(song);
+        }
+        self.updateCoverForSong(song);
+        if (openLink) openLink.href = track.url;
+        return attemptPlay(track, false);
       }).catch(function () {
-        self.setStatusNote('Error al conectar con Spotify. Probá "Abrir en Spotify".');
+        return DirectAudioPlayer.playSong(song);
       });
     },
 
@@ -2972,6 +3214,7 @@
       var playBtn = btn.querySelector('.dj-play-btn');
       playBtn.addEventListener('click', function (ev) {
         ev.stopPropagation();
+        DirectAudioPlayer.unlockFromGesture();
         if (appState.admin.playedSongIds.indexOf(song.id) === -1) {
           appState.admin.playedSongIds.push(song.id);
         }
@@ -2999,6 +3242,7 @@
   }
 
   function drawRandomSong() {
+    DirectAudioPlayer.unlockFromGesture();
     var remaining = DATA.SONGS.filter(function (s) {
       return appState.admin.playedSongIds.indexOf(s.id) === -1;
     });
@@ -3279,6 +3523,7 @@
       appState.admin.clearedBeforeTs = now;
       appState.admin.lastResetAt = now;
       clearLocalPlayerCards();
+      DirectAudioPlayer.stop();
       SpotifyController.hideEmbed();
       saveAdminState();
       el('admin-live-alert').classList.add('hidden');
@@ -3377,7 +3622,20 @@
     el('spotify-device-select').addEventListener('change', function (ev) {
       SpotifyController.selectedDeviceId = ev.target.value || '';
     });
+    el('btn-audio-toggle').addEventListener('click', function () {
+      DirectAudioPlayer.togglePlayPause();
+    });
+    el('btn-audio-loop').addEventListener('click', function () {
+      DirectAudioPlayer.toggleLoop();
+    });
+    el('audio-progress-bar').addEventListener('click', function (ev) {
+      var rect = ev.currentTarget.getBoundingClientRect();
+      if (rect.width > 0) {
+        DirectAudioPlayer.seekToRatio((ev.clientX - rect.left) / rect.width);
+      }
+    });
     el('spotify-volume').addEventListener('input', function (ev) {
+      DirectAudioPlayer.setVolume(ev.target.value);
       SpotifyController.setVolume(ev.target.value);
     });
 
@@ -3453,6 +3711,7 @@
     loadAdminState();
     SoundFX.loadPref();
     updateSoundButtons();
+    DirectAudioPlayer.init();
     AmbientFX.init();
     FXEngine.init();
     bindGlassLight();

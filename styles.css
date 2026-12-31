@@ -1135,6 +1135,7 @@ html, body {
 
 @media (max-width: 900px) {
   .admin-grid { grid-template-columns: 1fr; }
+  .admin-dj-panel { order: -1; }
 }
 
 .feed-list {
@@ -1976,4 +1977,42 @@ html, body {
   color: var(--text-soft);
   font-size: 0.84rem;
   line-height: 1.48;
+}
+
+/* Native Direct Audio Player Controls (iPad / iPhone / Mac) */
+.audio-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.audio-progress-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.audio-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.82), var(--champagne));
+  box-shadow: 0 0 10px rgba(245, 216, 146, 0.5);
+  transition: width 0.12s linear;
+}
+
+.audio-time-label {
+  font-size: 0.72rem;
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.btn-loop-active {
+  background: var(--champagne-soft);
+  border-color: var(--glass-border-gold);
+  color: var(--champagne-bright);
 }
