@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#04060c" />
   <title>Bingo Musical · 2026 → 2027</title>
-  <link rel="stylesheet" href="styles.css?v=20261231-ipad" />
+  <link rel="stylesheet" href="styles.css?v=20261231-reset" />
 </head>
 <body>
   <canvas id="ambient-canvas" aria-hidden="true"></canvas>
@@ -244,7 +244,10 @@
           </div>
         </div>
 
-        <div class="glass-panel admin-dj-panel">
+        <div class="glass-panel">
+          <div class="panel-heading">
+            <div>
+              <h2 class="panel-title">Canciones</h2>
               <p class="panel-desc">Marcá las que ya sonaron.</p>
             </div>
             <span id="dj-progress-pill" class="pill pill-gold">0 / 40</span>
@@ -268,28 +271,20 @@
             </div>
 
             <div class="spotify-controls">
-              <div id="audio-progress-wrap" class="audio-progress-wrap hidden">
-                <div id="audio-progress-bar" class="audio-progress-bar" role="slider" aria-label="Progreso de canción" tabindex="0">
-                  <div id="audio-progress-fill" class="audio-progress-fill"></div>
-                </div>
-                <span id="audio-time-label" class="audio-time-label">0:00 / 0:30</span>
-              </div>
               <div class="spotify-device-row">
                 <select id="spotify-device-select" class="input spotify-select hidden" aria-label="Dispositivo Spotify"></select>
                 <button id="btn-spotify-refresh-devices" type="button" class="btn btn-icon btn-sm hidden" title="Actualizar dispositivos" aria-label="Actualizar dispositivos">↻</button>
               </div>
               <div class="spotify-transport">
-                <button id="btn-audio-toggle" type="button" class="btn btn-sm hidden">⏸ Pausar</button>
-                <button id="btn-audio-loop" type="button" class="btn btn-ghost btn-sm hidden">↻ Repetir</button>
                 <button id="btn-spotify-toggle" type="button" class="btn btn-sm hidden">▶ Play / Pausa</button>
                 <a id="btn-spotify-open" class="btn btn-mint btn-sm hidden" target="_blank" rel="noopener">Abrir en Spotify ↗</a>
                 <div id="spotify-volume-wrap" class="spotify-volume-wrap hidden">
                   <span aria-hidden="true">🔊</span>
-                  <input id="spotify-volume" type="range" min="0" max="100" value="80" aria-label="Volumen" />
+                  <input id="spotify-volume" type="range" min="0" max="100" value="80" aria-label="Volumen Spotify" />
                 </div>
               </div>
               <div id="spotify-status-note" class="spotify-status-note">
-                Tocá "Sortear canción" o ▶ para reproducir directo en este dispositivo (iPad, celu o Mac). Si conectás Spotify, suena entero en tu parlante Wi-Fi.
+                Conectá tu cuenta de Spotify para reproducir automáticamente en tu Wi-Fi, o usá "Abrir en Spotify".
               </div>
               <div id="spotify-embed-wrap" class="spotify-embed-wrap hidden"></div>
             </div>
@@ -459,7 +454,7 @@
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="data.js?v=20261231-ipad"></script>
-  <script src="app.js?v=20261231-ipad"></script>
+  <script src="data.js?v=20261231-reset"></script>
+  <script src="app.js?v=20261231-reset"></script>
 </body>
 </html>
