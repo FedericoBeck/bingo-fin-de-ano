@@ -126,6 +126,7 @@ check('Consistencia de IDs DOM entre app.js e index.html', () => {
     if (!htmlIds.has(id)) missing.push(id);
   }
   assert.equal(missing.length, 0, 'IDs referenciados en app.js ausentes en index.html: ' + missing.join(', '));
+  assert.ok(!htmlIds.has('btn-open-admin') && !htmlIds.has('btn-player-admin') && !htmlIds.has('pin-modal'), 'No debe haber botones ni modal de Admin visibles para los invitados');
 });
 
 // 8. MQTT 3.1.1 binary codec tests (multi-byte length, UTF-8 accents/emojis, retain, QoS 1, concat & split frames)

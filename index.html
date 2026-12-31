@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#04060c" />
   <title>Bingo Musical · 2026 → 2027</title>
-  <link rel="stylesheet" href="styles.css?v=20261230-spotify" />
+  <link rel="stylesheet" href="styles.css?v=20261231-noadmin" />
 </head>
 <body>
   <canvas id="ambient-canvas" aria-hidden="true"></canvas>
@@ -60,9 +60,6 @@
 
       <footer class="welcome-footer">
         <span>Fin de Año 2026 → 2027</span>
-        <button id="btn-open-admin" type="button" class="btn btn-ghost btn-sm">
-          Admin
-        </button>
       </footer>
     </div>
   </section>
@@ -136,7 +133,6 @@
         <button id="btn-replay-celebration" type="button" class="btn btn-sm hidden">Ver festejo</button>
         <div class="card-actions-right">
           <button id="btn-clear-marks" type="button" class="btn btn-ghost btn-sm">Limpiar marcas</button>
-          <button id="btn-player-admin" type="button" class="btn btn-ghost btn-sm">Admin</button>
         </div>
       </div>
     </div>
@@ -338,24 +334,6 @@
   </div>
 
   <!-- ======================================================================
-       MODAL: ADMIN PIN
-       ====================================================================== -->
-  <div id="pin-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
-    <div class="modal">
-      <button id="btn-pin-close" type="button" class="btn btn-icon btn-sm modal-close" aria-label="Cerrar">✕</button>
-      <h2 id="pin-modal-title" class="panel-title">Acceso Admin</h2>
-      <p class="panel-desc modal-desc">
-        Ingresá el PIN o abrí directamente con <code>?admin=1</code>.
-      </p>
-      <form id="pin-form" class="pin-form">
-        <input id="pin-input" class="input" type="password" inputmode="numeric" placeholder="PIN" autocomplete="off" />
-        <div id="pin-error" class="pin-error hidden">PIN incorrecto.</div>
-        <button type="submit" class="btn btn-gold">Entrar</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- ======================================================================
        MODAL: CELEBRATION (LÍNEA / BINGO)
        ====================================================================== -->
   <div id="celebration-modal" class="modal-backdrop celebration-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="celeb-title">
@@ -475,7 +453,7 @@
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="data.js?v=20261230-spotify"></script>
-  <script src="app.js?v=20261230-spotify"></script>
+  <script src="data.js?v=20261231-noadmin"></script>
+  <script src="app.js?v=20261231-noadmin"></script>
 </body>
 </html>

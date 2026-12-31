@@ -3035,20 +3035,6 @@
     }
   }
 
-  function requestAdminAccess() {
-    if (appState.isAdminUnlocked || params.get('admin') === '1') {
-      appState.isAdminUnlocked = true;
-      setView('admin');
-      return;
-    }
-    el('pin-input').value = '';
-    el('pin-error').classList.add('hidden');
-    el('pin-modal').classList.remove('hidden');
-    setTimeout(function () {
-      el('pin-input').focus();
-    }, 60);
-  }
-
   /* ========================================================================
    * 10. EVENT WIRING & BOOTSTRAP
    * ======================================================================== */
@@ -3062,9 +3048,6 @@
       selectPlayer({ id: slugify(name), name: name, emoji: '🎤' });
       el('custom-player-input').value = '';
     });
-
-    el('btn-open-admin').addEventListener('click', requestAdminAccess);
-    el('btn-player-admin').addEventListener('click', requestAdminAccess);
 
     // Player topbar
     el('btn-back-welcome').addEventListener('click', function () {
@@ -3139,22 +3122,6 @@
     el('btn-celeb-more-fx').addEventListener('click', function () {
       SoundFX.playBingo();
       FXEngine.playBingo();
-    });
-
-    // PIN modal
-    el('btn-pin-close').addEventListener('click', function () {
-      el('pin-modal').classList.add('hidden');
-    });
-    el('pin-form').addEventListener('submit', function (ev) {
-      ev.preventDefault();
-      var entered = (el('pin-input').value || '').trim();
-      if (entered === String(DATA.ADMIN_PIN)) {
-        appState.isAdminUnlocked = true;
-        el('pin-modal').classList.add('hidden');
-        setView('admin');
-      } else {
-        el('pin-error').classList.remove('hidden');
-      }
     });
 
     // Admin topbar & actions
@@ -3337,7 +3304,7 @@
     });
 
     // Cerrar modales al tocar el fondo oscuro
-    ['pin-modal', 'celebration-modal', 'inspector-modal', 'share-modal', 'spotify-modal'].forEach(function (modalId) {
+    ['celebration-modal', 'inspector-modal', 'share-modal', 'spotify-modal'].forEach(function (modalId) {
       var backdrop = el(modalId);
       if (!backdrop) return;
       backdrop.addEventListener('click', function (ev) {
@@ -3350,7 +3317,7 @@
     // Tecla Escape para cerrar cualquier modal o el Modo Pantalla
     document.addEventListener('keydown', function (ev) {
       if (ev.key !== 'Escape') return;
-      var modalIds = ['celebration-modal', 'pin-modal', 'inspector-modal', 'share-modal', 'spotify-modal'];
+      var modalIds = ['celebration-modal', 'inspector-modal', 'share-modal', 'spotify-modal'];
       for (var i = 0; i < modalIds.length; i++) {
         var m = el(modalIds[i]);
         if (m && !m.classList.contains('hidden')) {

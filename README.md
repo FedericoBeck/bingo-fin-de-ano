@@ -3,9 +3,8 @@
 Aplicación web estática (cero dependencias, lista para GitHub Pages) para jugar al **Bingo Musical de Fin de Año** desde el celular, con avisos en vivo al administrador y animaciones de festejo.
 
 ## Links
-- **Invitados (Bienvenida y cartón):** https://federicobeck.github.io/bingo-fin-de-ano/
-- **Panel Admin (directo sin PIN):** https://federicobeck.github.io/bingo-fin-de-ano/?admin=1
-- **PIN alternativo (botón `👑 Admin` al pie):** `2027`
+- **Invitados (Bienvenida y cartón, sin acceso al Admin):** https://federicobeck.github.io/bingo-fin-de-ano/
+- **Panel Admin (exclusivo mediante URL privada):** https://federicobeck.github.io/bingo-fin-de-ano/?admin=1
 
 ## Cómo funciona (v1 base)
 1. **Menú inicial de bienvenida:** cada invitado toca su nombre (o ingresa uno nuevo) y recibe su cartón único 3×3 determinístico.
